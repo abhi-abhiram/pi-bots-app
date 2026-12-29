@@ -79,9 +79,31 @@
 	align-items: center;
 }
 
+/* A row with nothing to show takes no room; were the list's attribute gone, it would be a gap again. */
+[data-row-key]:has(> * > .nothing),
+[data-row-key]:has(> .nothing) {
+	display: none;
+}
+
 .fresh {
 	flex: none;
 	font-weight: 600;
+}
+
+.thread {
+	display: grid;
+	min-inline-size: 0;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: start;
+	cursor: pointer;
+}
+
+.thread:hover .title {
+	text-decoration: underline;
 }
 
 .note {

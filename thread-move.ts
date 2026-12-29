@@ -124,7 +124,8 @@ export type MoveDone = {
 
 export const MOVE_NAMESPACE = {
 	name: "abhi__bots__threads",
-	description: "Move a topic of this chat, with its messages, to a thread of its own when the person asks for that.",
+	description:
+		"Hand work to a session in a project and get its result back here; move a topic of the main chat to a thread when the person asks for that.",
 };
 
 /** The bot's tool: it picks the messages, `move` does the rest. */

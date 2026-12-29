@@ -5,6 +5,8 @@ import { CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
 import { modalRouteView } from "@earendil-works/pi-roam/v1/web/kit";
 import { composerPart, entryRenderer, SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { NewBotRoute, TakenBackEntry, TopicEntry } from "./contract.ts";
+import { HandoffEntry, HandoffResultEntry } from "./handoff-contract.ts";
+import { HandoffCard, HandoffResultNote } from "./handoff-parts.tsx";
 import { MemoryButton, MemoryView } from "./memory-parts.tsx";
 import { messages } from "./messages.ts";
 import { NEW_BOT_SECTION, NewBot } from "./new-bot.tsx";
@@ -41,6 +43,8 @@ export default defineFacet((_host, self) => {
 	entryRenderer(self, ThreadMovedEntry, MovedCard);
 	entryRenderer(self, ThreadBackEntry, BackMark);
 	entryRenderer(self, FromChatEntry, FromChatNote);
+	entryRenderer(self, HandoffEntry, HandoffCard);
+	entryRenderer(self, HandoffResultEntry, HandoffResultNote);
 	entryRenderer(self, TopicEntry, TopicMark);
 	entryRenderer(self, TakenBackEntry, TakenBackMark);
 	// Opened by the composer's buttons, which only a bot's chat has.

@@ -104,7 +104,7 @@ function MarkSeen({ held, session, conversation }: InBotProps) {
 }
 
 /** Pi Roam's own sign of a working agent, which is decorative: named here. */
-function ThreadWorking() {
+export function ThreadWorking() {
 	const { t } = useMessages(messages);
 	return (
 		<span role="img" aria-label={t("working")} className={styles.working}>

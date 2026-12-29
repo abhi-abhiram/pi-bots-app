@@ -59,6 +59,8 @@ import {
 	SessionSettings,
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import { Expansion } from "@earendil-works/pi-roam/v1/worker/mentions";
+import { handoffTasks, handoffTool } from "./handoff.ts";
+import { HandoffResultEntry } from "./handoff-contract.ts";
 import { messages } from "./messages.ts";
 import { botsPlugin } from "./plugin.ts";
 import {
@@ -465,9 +467,12 @@ async function pickable({ durable }: OpenHarness, chat: ConversationId, from: nu
 
 export function serveThreads(host: FacetHost<PiRoamPrincipal>): void {
 	const starting = new Map<ConversationId, string>();
+	/** The hand-overs a tool call of this worker waits for. */
+	const waiting = new Set<TaskId>();
 	contribute(host, botsPlugin.id("threads"), (self) => {
 		const settings = self.registry(SessionSettings);
 		const harness = self.registry(SessionHarness);
+		const handoffs = handoffTasks({ settings, harness, runtime: self.registry(WorkerRuntime) }, waiting);
 		const Report = defineTask<{ title: string; text: string }, { phase: "report" }, null>({
 			name: botsPlugin.id("thread-report"),
 			version: 1,
@@ -490,7 +495,7 @@ export function serveThreads(host: FacetHost<PiRoamPrincipal>): void {
 		self.contribute(HarnessPlugins, [
 			defineExtension({
 				name: botsPlugin.id("threads"),
-				tasks: [Anchor, delivery({ settings, harness }), Report, Back],
+				tasks: [Anchor, delivery({ settings, harness }), Report, Back, handoffs.Begin, handoffs.Watch],
 				hooks: [
 					hook(GenerationTask, {
 						afterRun: async (run, api, context) => {
@@ -498,6 +503,11 @@ export function serveThreads(host: FacetHost<PiRoamPrincipal>): void {
 							if (!title) return undefined;
 							const message = (await api.entry(AssistantEntry, run.answer, context))?.model?.[0];
 							if (message?.role !== "assistant") return undefined;
+							// The result of handed work is the thread's: the main chat hears that it came, not what it says.
+							if (HandoffResultEntry.is(await api.entry(run.first, context))) {
+								const text = `The thread “${title}” got the result of work it handed to another session, and told the person there. For your information; don't answer this.`;
+								return { tasks: [hookTask(Report, { title, text })] };
+							}
 							const said = message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
 							const answer = said.length > RESULT_MAX ? `${startOf(said, RESULT_MAX)}…` : said;
 							const text = `The thread “${title}” answered the person there. For your information; don't answer this.\n\n<thread_answer>\n${answer}\n</thread_answer>`;
@@ -565,10 +575,12 @@ export function serveThreads(host: FacetHost<PiRoamPrincipal>): void {
 			const { title: thread } = await makeThread({ settings, harness, runtime }, starting, asked, context);
 			return { thread, ...done! };
 		});
+		const sources = { settings, harness, runtime };
+		const handOff = handoffTool(sources, handoffTasks(sources, waiting).Begin, waiting, MOVE_NAMESPACE);
 		const extension = defineExtension({
 			name: botsPlugin.id("thread-tools"),
 			namespace: MOVE_NAMESPACE,
-			tools: [move],
+			tools: [move, handOff],
 		});
 		const given = self.writable<readonly (typeof extension)[]>([]);
 		self.contribute(HarnessPlugins, given);

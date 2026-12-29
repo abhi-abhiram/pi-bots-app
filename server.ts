@@ -31,6 +31,7 @@ import { BOT_ID, Bots } from "./contract.ts";
 import { forgetNote, makeFolder, readMemory, undoSave, writeNote } from "./folder.ts";
 import { messages } from "./messages.ts";
 import { botsPlugin } from "./plugin.ts";
+import { projects, serveProjects } from "./projects-server.ts";
 import { oneLine, ThreadStarter } from "./threads-contract.ts";
 
 /** As stored: a change here needs a new version of the document, so it stays apart from the contract's. */
@@ -57,7 +58,7 @@ const StoredSeen = botsPlugin.document("threads-seen", {
 });
 
 /** Each bot's session. Server only; it checks no caller. */
-const BotStore = botsPlugin.local("bot-store", {
+export const BotStore = botsPlugin.local("bot-store", {
 	version: 1,
 	params: {},
 	members: {
@@ -75,6 +76,7 @@ const BotStore = botsPlugin.local("bot-store", {
 const PINNED = "pi.coding.pinned";
 
 export default defineFacet((host) => {
+	serveProjects(host);
 	host.serve(BotStore, (_params, self) => {
 		const stored = self.document(Stored);
 		const seen = self.document(StoredSeen);
@@ -120,7 +122,13 @@ export default defineFacet((host) => {
 					throw forbidden("bots: not yours to do in this chat");
 				return principal;
 			};
+			const botOf = (session: SessionId): string => {
+				const bot = store.bots.value.find((each) => each.session === session);
+				if (bot === undefined) throw forbidden("bots: that is no bot's chat");
+				return bot.id;
+			};
 			const things = self.get(Things, {});
+			const homes = projects(self);
 			const device = self.get(OneThing, { kind: ThisDevice.name });
 			const done = async (change: Promise<void>): Promise<null> => {
 				await change;
@@ -133,7 +141,8 @@ export default defineFacet((host) => {
 						principal.kind === "person" && person === principal.person ? [row] : [],
 					),
 				),
-				make: async ({ name: typed, place, model }, ctx) => {
+				homes: homes.homes,
+				make: async ({ name: typed, model }, ctx) => {
 					const name = typed.trim();
 					const id = name
 						.toLowerCase()
@@ -146,11 +155,13 @@ export default defineFacet((host) => {
 						if (found?.archived === false)
 							throw invalid("args", `bots: ${id} is there`, { message: messages.message("taken", name) });
 					}
-					// As the caller, so their own rights in the place decide.
-					const maker = withTicks(await ctx.get(Workspace, { workspace: place }), "make");
-					if (maker === undefined || device.thing.value === "")
-						throw invalid("args", "bots: no place", { message: messages.message("nowhere") });
+					const nowhere = () => invalid("args", "bots: no place", { message: messages.message("nowhere") });
+					if (device.thing.value === "") throw nowhere();
 					const folder = await makeFolder(id, name);
+					// As the caller, so their own rights decide.
+					const project = await homes.forNew(id, name, ctx);
+					const maker = withTicks(await ctx.get(Workspace, { workspace: project }), "make");
+					if (maker === undefined) throw nowhere();
 					// This device's one thing is a machine.
 					const location = { machine: device.thing.value as MachineId, folder };
 					const { workspace } = await maker.makeWorkspace(
@@ -163,10 +174,13 @@ export default defineFacet((host) => {
 					);
 					const session = sessionOf(workspace);
 					await store.set({ id, session }, ctx);
+					await homes.settle(id, project, session, ctx);
 					const marks = await ctx.get(MyMarks, {});
 					await marks.set({ workspace, row: workspace, mark: PINNED, value: true }, ctx);
 					return { session };
 				},
+				losses: ({ session }, ctx) => homes.losses(botOf(session), session, ctx),
+				toProject: ({ session, anyway }, ctx) => homes.move(botOf(session), session, anyway, ctx),
 				startThread: async ({ session, text, request }, ctx) => {
 					// Adding an agent is a change of the session's agents: Configure, beside Send for the message.
 					const { person, name } = await asker(session, ["send", "configure"], ctx);

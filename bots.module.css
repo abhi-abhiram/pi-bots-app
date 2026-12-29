@@ -2,6 +2,12 @@
 	inline-size: min(420px, calc(100vw - 32px));
 }
 
+.losses {
+	margin: 0;
+	padding-inline-start: 1.25em;
+	overflow-wrap: anywhere;
+}
+
 .label {
 	display: grid;
 	gap: var(--semantic-dimension-space-gap-small);

@@ -4,6 +4,7 @@ import {
 	arr,
 	bool,
 	int,
+	lit,
 	method,
 	nul,
 	obj,
@@ -12,7 +13,7 @@ import {
 	type Static,
 	str,
 	union,
-	type WorkspaceId,
+	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { ConversationKey, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { botsPlugin } from "./plugin.ts";
@@ -20,6 +21,8 @@ import { RequestKey, ThreadText } from "./threads-contract.ts";
 
 /** The dialog that names a new bot. */
 export const NewBotRoute = botsPlugin.modalRoute("new");
+/** The dialog that moves a bot into a project of its own; its piece is the bot's id. */
+export const ToProjectRoute = botsPlugin.modalRoute("to-project");
 
 /** A bot's id: its folder's name. */
 export const BOT_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -34,6 +37,16 @@ export type Seen = Static<typeof Seen>;
 /** A bot's name is its session's. */
 export const Bot = obj({ id: BotId, session: SessionId });
 export type Bot = Static<typeof Bot>;
+
+/** What a chat loses in a project of its own: by name, and how much more it is that this person may not see. */
+const LOSSES = { names: arr(str()), unseen: int({ min: 0 }) };
+export const Losses = obj(LOSSES);
+export type Losses = Static<typeof Losses>;
+export const ToProject = union([
+	obj({ kind: lit("moved"), project: WorkspaceId }),
+	obj({ kind: lit("loses"), ...LOSSES }),
+]);
+export type ToProject = Static<typeof ToProject>;
 
 /** `text` is the whole file; `about` is its line in the index. */
 export const Note = obj({ name: str(), about: str(), text: str(), archived: bool() });
@@ -54,17 +67,28 @@ export const Bots = botsPlugin.remote("bots", {
 	params: {},
 	hostAddress: () => Server(),
 	admission: obj({}),
-	state: { bots: arr(Bot), seen: arr(Seen) },
+	state: {
+		bots: arr(Bot),
+		seen: arr(Seen),
+		/** The project each bot has, by the bot's id; none for a bot from before that was not moved yet. */
+		homes: arr(obj({ bot: BotId, project: WorkspaceId })),
+	},
 	methods: {
-		/** Makes a bot, its chat below `place`. A folder of that name with no live chat is taken, with its memory. */
+		/** Makes a bot, its chat in a project of its own. A folder of that name with no live chat is taken, with its memory. */
 		make: method(
 			obj({
 				name: str({ min: 1, max: 40 }),
-				place: str<WorkspaceId>({ min: 1, max: 100 }),
 				model: union([ModelChoice, nul()]),
 			}),
 			obj({ session: SessionId }),
 		),
+		/** What a bot's chat would lose by `toProject`; nothing is made or stored. */
+		losses: method(obj({ session: SessionId }), Losses),
+		/**
+		 * Moves a bot's chat into a project of its own. Where the chat would lose something, it is named and nothing is made,
+		 * stored or moved, unless `anyway`.
+		 */
+		toProject: method(obj({ session: SessionId, anyway: bool() }), ToProject),
 		/** Starts a thread from what the person typed, whatever the bot's main chat is doing. */
 		startThread: method(
 			obj({ session: SessionId, text: ThreadText, request: RequestKey }),

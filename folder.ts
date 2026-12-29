@@ -14,7 +14,8 @@ const run = promisify(execFile);
 /** Read at each call, so a test can point it elsewhere. */
 export const botsFolder = (): string => process.env.PI_BOTS_FOLDER ?? join(homedir(), "Bots");
 
-const memoryOf = (bot: string): string => join(botsFolder(), bot, "memory");
+/** Where bot `bot` keeps its memory: the folder its chat and threads work in. */
+export const memoryOf = (bot: string): string => join(botsFolder(), bot, "memory");
 
 /** What `read` answers, or `missing` for no such file or folder; any other failure is thrown, never shown as empty. */
 const orMissing = <T, M>(read: Promise<T>, missing: M): Promise<T | M> =>

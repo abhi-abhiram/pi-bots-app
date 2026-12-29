@@ -1,7 +1,7 @@
 // Making a bot: a name, then its chat. Offered in the sidebar until there is one, and always in the command menu.
 import { Button, Input, Modal, Stack, Text } from "@earendil-works/elanor-react";
 import { PI_WORKSPACE, type WorkspaceId } from "@earendil-works/pi-roam/v1";
-import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { Project } from "@earendil-works/pi-roam/v1/coding";
 import {
 	AddIcon,
 	type Command,
@@ -32,17 +32,16 @@ import { Bots, NewBotRoute } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { botsPlugin } from "./plugin.ts";
 
-const MAKES_SESSION = { makes: SessionWorkspace } as const;
+const MAKES_PROJECT = { makes: Project } as const;
 const NONE = [] as const;
 
 export function NewBot({ close }: ModalRouteProps) {
 	const { t } = useMessages(messages);
 	const scope = useOverlayCommandScope();
 	const hold = useHeld(Bots, {}, NONE);
-	const places = useRolePlaces(PI_WORKSPACE, MAKES_SESSION);
-	// The person's own space rather than the whole Pi: the highest place below it.
-	const rows = places.kind === "ready" ? [...places.rows].sort((a, b) => a.path.length - b.path.length) : [];
-	const row = rows.find(({ path }) => path.length > 1) ?? rows.at(0);
+	// A bot's project is at the top of this Pi, so its models are those offered there; they are asked by its own id.
+	const places = useRolePlaces(PI_WORKSPACE, MAKES_PROJECT);
+	const top = places.kind === "ready" ? places.rows.find(({ path }) => path.length === 1)?.workspace : undefined;
 	return (
 		<Modal.Root open onOpenChange={(open: boolean) => !open && close()}>
 			<Modal.Portal>
@@ -55,9 +54,9 @@ export function NewBot({ close }: ModalRouteProps) {
 								<Text className={styles.quiet}>{t("newBotWhy")}</Text>
 								{hold.kind === "unavailable" && <Text>{t("ownersOnly")}</Text>}
 								{hold.kind === "failed" && <ErrorLine text={hold.error} />}
-								{places.kind === "ready" && row === undefined && <Text>{t("nowhere")}</Text>}
-								{hold.kind === "ready" && row !== undefined && (
-									<BotForm held={hold.held} place={row.workspace} onCancel={close} />
+								{places.kind === "ready" && top === undefined && <Text>{t("nowhere")}</Text>}
+								{hold.kind === "ready" && top !== undefined && (
+									<BotForm held={hold.held} top={top} onCancel={close} />
 								)}
 							</Stack>
 						</CommandScopeProvider>
@@ -70,16 +69,17 @@ export function NewBot({ close }: ModalRouteProps) {
 
 type BotFormProps = {
 	readonly held: Held<typeof Bots>;
-	readonly place: WorkspaceId;
+	readonly top: WorkspaceId;
 	readonly onCancel: () => void;
 };
 
-function BotForm({ held, place, onCancel }: BotFormProps) {
+function BotForm({ held, top, onCancel }: BotFormProps) {
 	const { t } = useMessages(messages);
 	const links = useLinks();
 	const action = useAction(held);
-	const defaults = useNearestDefaults(place);
-	const offered = useSessionModels(place, "new");
+	const defaults = useNearestDefaults(top);
+	const offered = useSessionModels(top, "new");
+	const noModel = offered.kind === "ready" && firstOffered(offered.rows) === undefined;
 	const [name, setName] = useState("");
 	const ready = name.trim() !== "" && defaults.kind !== "loading" && offered.kind !== "loading";
 	const make = async (event: FormEvent) => {
@@ -88,7 +88,7 @@ function BotForm({ held, place, onCancel }: BotFormProps) {
 		// As Pi's own new session: the place's default model, else the first one offered.
 		const chosen = defaults.kind === "ready" ? defaults.defaults?.model : undefined;
 		const model = chosen ?? firstOffered(offered.kind === "ready" ? offered.rows : undefined);
-		const made = await action.run((ctx) => held.plain.make({ name, place, model }, ctx));
+		const made = await action.run((ctx) => held.plain.make({ name, model }, ctx));
 		if (made.kind === "done") links.open({ kind: "workspace", workspace: made.value.session });
 	};
 	return (
@@ -98,6 +98,7 @@ function BotForm({ held, place, onCancel }: BotFormProps) {
 					{t("name")}
 					<Input id="bot-name" autoComplete="off" maxLength={40} value={name} onValueChange={setName} />
 				</label>
+				{noModel && <Text className={styles.quiet}>{t("noModel")}</Text>}
 				<ErrorLine text={action.error} />
 				<Stack direction="row" gap="small">
 					<Button hierarchy="primary" type="submit" pending={action.pending} disabled={!ready}>

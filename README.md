@@ -15,13 +15,21 @@ A [Pi Roam](https://pi.dev) plugin for bots of your own. A bot is one chat that 
   Five for each bot, then how many more. A bot with none takes no room.
 - **All threads**, from there or from Threads in the chat: every thread, the newest first, to archive or bring back, and a
   search of their titles and of what was said in them.
+- **Move a topic to a thread**: tell the bot, such as "move the Lisbon trip to a thread". The thread starts with those
+  messages word for word (at most 40,000 characters, the oldest left out and kept in the chat) and the bot's note, and
+  waits for you. You still see them in the chat; the bot no longer has them there. Undo gives them back.
 - The bot can start threads too. Those show in the chat as Pi Roam's own subagents do, and their report gets an answer.
 - **Memory**: what the bot always knows, its notes and its latest saves. Edit or forget a note, or undo a save.
 
 A thread is a subagent of the bot's session (`pi.subagents`), so it can be stopped and archived as any subagent. Only a
 session's agents may register one: the plugin's worker does it as them, for an owner who may write to the bot and
 configure it, and only while subagents are switched on there (`threads-worker.ts`). A card written while the bot works
-shows at its next step; the sidebar shows the thread at once.
+shows at its next step, that of a moved topic once it has answered; the sidebar shows the thread at once.
+
+A moved topic is never deleted: its messages stay in the transcript, and an entry with Durable's context `edits` leaves
+them out of what the model reads (`thread-move.ts`). It lands once the chat is quiet, neither answering nor writing a
+summary. Undo puts each message back in its place; those a summary has replaced since come back as text. A summary from
+before the move may still mention the topic. The next request after a move or its undo reads the chat uncached from there.
 
 Chats from before have marks where they were cut into topics ("New thread"). They and all messages stay as they were.
 

@@ -276,6 +276,8 @@ it("forgets a thread that was deleted for good, and keeps an archived one", asyn
 		const move = withTicks(await ctx.get(Workspace, { workspace: project }), "move")!;
 		await move.removeWorkspace({ workspace: gone.session }, ctx);
 	});
+	// A start that was cut off, whose chat went the same way.
+	await cutOff(id, session, "Unfinished", gone.session);
 	await w.as(w.by, async (ctx) => (await ctx.get(BotThreads, {})).tidy({ bot: id }, ctx));
 	assert.deepEqual(
 		(await b.stored()).filter(({ bot }) => bot === id).map(({ title }) => title),

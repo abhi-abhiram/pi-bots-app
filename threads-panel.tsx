@@ -17,10 +17,10 @@ import styles from "./bots.module.css";
 import { useBotOf, useHome } from "./bots-data.ts";
 import { messages } from "./messages.ts";
 import { ThreadsPane } from "./panes.ts";
-import { useSessionThreads, useThreadsCalls } from "./sessions-data.ts";
+import { type SessionThread, useSessionThreads, useThreadsCalls } from "./sessions-data.ts";
 import { ThreadMark } from "./thread-parts.tsx";
 import { type ThreadHit, ThreadSearch } from "./threads-contract.ts";
-import { type ThreadState, useThreads } from "./threads-data.ts";
+import { useThreads } from "./threads-data.ts";
 
 const NONE = [] as const;
 const ARCHIVED = ["archivedSubagents"] as const;
@@ -56,7 +56,7 @@ type Row = {
 	readonly session?: SessionId | null;
 	readonly conversation?: ConversationKey;
 	readonly title: string;
-	readonly state: ThreadState | "archived";
+	readonly state: SessionThread["state"];
 	readonly at: number;
 };
 const keyOf = ({ session, conversation, title }: Row): string => session ?? conversation ?? title;
@@ -92,7 +92,8 @@ function useRows(session: SessionId, bot: string | undefined) {
 			const to = row.state !== "archived";
 			if (conversation !== undefined)
 				return archive && ((ctx: Context) => archive.archiveAgent({ conversation, archived: to }, ctx));
-			if (!thread || row.state === "starting") return undefined;
+			// In another project it is that one's to archive.
+			if (!thread || row.state === "starting" || row.state === "elsewhere") return undefined;
 			return move && ((ctx: Context) => move.archiveWorkspace({ workspace: thread, archived: to }, ctx));
 		},
 	};
@@ -200,7 +201,11 @@ function ThreadRow({ session: chat, row: { session, conversation, title, state, 
 		>
 			<span className={styles.cardHead}>
 				<span className={styles.title}>{title}</span>
-				{state === "archived" ? <span className={styles.quiet}>{t("putAway")}</span> : <ThreadMark state={state} />}
+				{state === "archived" || state === "elsewhere" ? (
+					<span className={styles.quiet}>{t(state === "archived" ? "putAway" : "elsewhere")}</span>
+				) : (
+					<ThreadMark state={state} />
+				)}
 			</span>
 			{hit !== undefined && <span className={styles.quiet}>{hit.line}</span>}
 			{at > 0 && (

@@ -57,7 +57,7 @@ function BotThreads({ bot, name }: { readonly bot: Bot; readonly name: string })
 		href: beside(SubagentPane.part, conversation),
 	}));
 	for (const { title, session, state, at } of sessions)
-		if (state !== "archived")
+		if (state !== "archived" && state !== "elsewhere")
 			rows.push({
 				key: session ?? title,
 				title,

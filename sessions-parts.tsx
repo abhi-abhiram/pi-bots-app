@@ -31,8 +31,8 @@ function ThreadLink({ data, line }: { readonly data: CardData; readonly line: st
 			<span className={styles.cardHead}>
 				<Text className={styles.title}>{thread?.title ?? data.title}</Text>
 				{thread !== undefined &&
-					(thread.state === "archived" ? (
-						<Text className={styles.quiet}>{t("putAway")}</Text>
+					(thread.state === "archived" || thread.state === "elsewhere" ? (
+						<Text className={styles.quiet}>{t(thread.state === "archived" ? "putAway" : "elsewhere")}</Text>
 					) : (
 						<ThreadMark state={thread.state} />
 					))}

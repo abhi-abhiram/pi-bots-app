@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import { it } from "node:test";
 import { BACKGROUND_CONTEXT as context, sessionOf, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
+import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { testModelProvider } from "@earendil-works/pi-roam/v1/testing";
@@ -40,7 +41,7 @@ it("lists every thread, old and new, and finds, archives and forgets them", asyn
 			(await ctx.get(Bots, {})).startThread({ session, text: "Tidy the reading list", request: "old" }, ctx),
 		);
 		const moved = await page.as(by, async (ctx) =>
-			(await ctx.get(Bots, {})).toProject({ session, anyway: true }, ctx),
+			(await ctx.get(Bots, {})).toProject({ session, accepts: null }, ctx),
 		);
 		assert.ok(moved.kind === "moved");
 		const { project } = moved;
@@ -58,7 +59,7 @@ it("lists every thread, old and new, and finds, archives and forgets them", asyn
 						{
 							...{ bot: "melina", chat: session, request: `job:${n}`, title, text: "", person: null, name: "" },
 							...{ moves: false, at: n, session: sessionOf(workspace), done: true },
-							...{ given: [], missing: [], held: false, changes: 0 },
+							...{ given: [], missing: [], held: null, changes: 0 },
 						},
 						root,
 					),
@@ -113,6 +114,31 @@ it("lists every thread, old and new, and finds, archives and forgets them", asyn
 		await page.pressEnter();
 		await shows("Even shorter.");
 		await shot("5-old-thread");
+
+		// Moved to another project, one is there still: opened from here, and archived there.
+		const elsewhere = (await page.asServer(async (ctx) => (await ctx.get(ThreadStore, {})).threads.value)).find(
+			({ title }) => title === "Job 39",
+		)!.session!;
+		await page.as(by, async (ctx) => {
+			const input = { folder: repository } as never;
+			const maker = { workspace: pi, name: "Elsewhere", input, by: { kind: "person", person: by.person } as const };
+			const { workspace: to } = await page.asServer(async (root) =>
+				makeWorkspace(await root.get(Things, {}), Project, maker, root),
+			);
+			const from = await ctx.get(Workspace, { workspace: project });
+			await withTicks(from, "move")!.moveWorkspace({ workspace: elsewhere, to }, ctx);
+		});
+		await page.open(address);
+		await press("Threads");
+		await until("the panel again", `${listed} === 30`);
+		await search("job 39");
+		await until("where it is", `document.body.innerText.includes("In another project")`);
+		assert.equal(await browser.evaluate(listed), 0, "neither Archive nor Restore");
+		await shot("5-elsewhere");
+		await browser.evaluate(
+			`[...document.querySelectorAll("button")].find((e) => e.innerText.startsWith("Job 39")).click()`,
+		);
+		await until("it open", `location.pathname.includes("${elsewhere}")`);
 
 		// Deleted for good, one is no longer among the archived.
 		const rows = () => page.asServer(async (ctx) => (await ctx.get(ThreadStore, {})).threads.value);

@@ -484,7 +484,7 @@ export function serveThreadSessions(
 					return run(row.request, true, ctx);
 				},
 				tidy: async ({ bot }, ctx) => {
-					const rows = store.threads.value.filter((row) => row.bot === bot && row.done);
+					const rows = store.threads.value.filter((row) => row.bot === bot && row.session !== null);
 					const sessions = rows.flatMap(({ session }) => (session === null ? [] : [session]));
 					if (sessions.length === 0) return null;
 					const there = await things.archivedOf({ workspaces: sessions }, ctx);

@@ -1,0 +1,73 @@
+.modal {
+	inline-size: min(420px, calc(100vw - 32px));
+}
+
+.label {
+	display: grid;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+/* On the measures of the sidebar's own New and Search. */
+.railButton {
+	justify-content: start;
+	inline-size: 100%;
+}
+
+.pane {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-large);
+	block-size: 100%;
+	padding: var(--semantic-dimension-space-padding-large);
+	overflow-y: auto;
+}
+
+.row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-medium);
+	padding-block: var(--semantic-dimension-space-padding-small);
+	border-block-start: 1px solid var(--semantic-color-border-secondary);
+	overflow-wrap: anywhere;
+}
+
+.row > :first-child {
+	flex: 1;
+	min-inline-size: 0;
+}
+
+.topic {
+	display: grid;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: start;
+	cursor: pointer;
+}
+
+.topic:hover > :first-child {
+	text-decoration: underline;
+}
+
+.note {
+	padding-block: var(--semantic-dimension-space-padding-small);
+	border-block-start: 1px solid var(--semantic-color-border-secondary);
+}
+
+.text {
+	margin: 0;
+	font: inherit;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.field {
+	min-block-size: 240px;
+}
+
+.quiet {
+	color: var(--semantic-color-text-secondary);
+}

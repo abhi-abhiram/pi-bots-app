@@ -16,6 +16,8 @@ A [Pi Roam](https://pi.dev) plugin for bots of your own. A bot is one chat that 
   prompt template (`/name`) is filled in as Send does. The way to the thread shows at once beside the button; its card
   comes into the chat when the bot is not answering.
 - **The bot starts threads too**, with a tool of the plugin, when you ask it or the work is long. A thread starts none.
+- **Access**: a thread gets a copy of the roles the bot has outside its own project, whoever starts it. See
+  [Access](#access).
 - **What comes back**: a thread tells the main chat its result in one short line, which the bot reads with your next message
   and does not answer. Where it says nothing itself, that is the start of its first answer.
 - **In the sidebar**, below Pinned: the threads that ask for you, which start, work, need you, failed or have an answer you
@@ -27,6 +29,32 @@ A [Pi Roam](https://pi.dev) plugin for bots of your own. A bot is one chat that 
 - **A bot from before** may have instructions of its own that tell it to use subagents for long work. The tool tells it to
   start a thread all the same; if it keeps using subagents, tell it to change those instructions.
 - **Memory**: what the bot always knows, its notes and its latest saves. Edit or forget a note, or undo a save.
+
+## Access
+
+A new thread gets a copy of the roles the bot itself has at places outside its project, so it can work there as the bot can.
+
+- **Whoever may write to a thread acts with its access.** Share a thread only with people who may do what it may do. A
+  thread with a role elsewhere is Private, and stays so while it has one.
+- **Never more than the bot has.** A place the bot is kept out of, inside one it may enter, is closed to the thread too.
+  Admin that was given to the bot for a while is not copied.
+- **Pi Roam decides who may pass a role on**: you, or the bot, where they are Admin. Started by a bot that is only Editor
+  somewhere, a thread has no role there. It starts all the same, and its Access says what is missing.
+- **Access**, below the thread's text field, names the places. There you take one back, or all.
+- Roles on single things, rather than places, are not copied, and not named as missing either.
+
+**Afterwards.** A thread is compared with its bot before every request to its model, and with all it reaches when its worker
+starts. Where the bot has less now, a thread that is Admin there gives the rest up itself; any other waits, says so, and
+goes on once you press "Take back what is too much". Between two requests a change of the bot's roles is not noticed. A role
+you gave the thread yourself in Share is left alone.
+
+**Restore.** Pi Roam's Archive takes a thread's roles away and its Restore brings them back, also where the bot has lost its
+own meanwhile. Pi Roam offers a plugin no say in that, so for a moment the restored thread has the role. It can't use it: on
+its new worker the check above runs before its first request and before any tool call. What the plugin can't hold back:
+
+- A call that only reads and was running when the thread was archived is run again before the check.
+- A thing you mention in your message is read with the thread's access as you send it.
+- With this plugin switched off there is no check, and the roles stay.
 
 ## Bots without a project
 

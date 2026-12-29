@@ -264,3 +264,21 @@ it("forgets a start that was refused, and is for the owner in a bot's chat", asy
 		false,
 	);
 });
+
+it("forgets a thread that was deleted for good, and keeps an archived one", async () => {
+	const { id, session, project } = await b.bot("Tidy", ["Hello."]);
+	const kept = await b.start(session, "Kept");
+	const gone = await b.start(session, "Gone");
+	await w.answered(kept.session);
+	await w.answered(gone.session);
+	await w.archive(project, kept.session, true);
+	await w.as(w.by, async (ctx) => {
+		const move = withTicks(await ctx.get(Workspace, { workspace: project }), "move")!;
+		await move.removeWorkspace({ workspace: gone.session }, ctx);
+	});
+	await w.as(w.by, async (ctx) => (await ctx.get(BotThreads, {})).tidy({ bot: id }, ctx));
+	assert.deepEqual(
+		(await b.stored()).filter(({ bot }) => bot === id).map(({ title }) => title),
+		["Kept"],
+	);
+});

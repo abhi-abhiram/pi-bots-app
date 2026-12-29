@@ -90,6 +90,7 @@ function LatestChats({ project, model }: { readonly project: WorkspaceId; readon
 	const chats = useSelection(Chats, { workspace: project });
 	const action = useAction();
 	const [all, setAll] = useState(false);
+	if (chats.kind === "failed") return <ErrorLine text={chats.error} />;
 	if (chats.kind !== "ready" || chats.rows.length === 0) return null;
 	const more = all ? chats.moreAfter : chats.moreAfter || chats.rows.length > LATEST;
 	const showMore = () => (all ? void action.run((ctx) => chats.more(ctx)) : setAll(true));
@@ -105,6 +106,7 @@ function LatestChats({ project, model }: { readonly project: WorkspaceId; readon
 					{t("more")}
 				</Button>
 			)}
+			<ErrorLine text={action.error} />
 		</SideNavigation.List>
 	);
 }

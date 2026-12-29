@@ -31,6 +31,7 @@ A [Pi Roam](https://pi.dev) plugin for bots of your own. A bot is one chat that 
 - **All threads**, from there or from Threads in the chat: every thread, the newest first, thirty at a time, to archive or
   bring back. The search finds titles and what was said; what was said in an archived one is not found until you bring it
   back. A bot's subagent threads from before it had a project are in the same list and open beside the chat as ever.
+  A thread that you moved to another project says so, and opens there.
 - **A start that was cut off** goes on by itself: yours while this Pi is open in your browser, the bot's when its chat runs
   again. It starts no second thread. Where you stop the bot while it starts one, or the thread or the main chat is
   archived or deleted meanwhile, the start ends, and its chat goes where nothing was said in it; one that Pi Roam doesn't

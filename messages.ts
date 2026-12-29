@@ -6,7 +6,6 @@ export const messages = botsPlugin.messages({
 		title: "Bots",
 		openMemory: (bot: string) => `${bot}'s memory`,
 		more: "Show more",
-		memoryOf: (bot: string) => `${bot}'s memory`,
 		noBot: "There is no such bot.",
 		ownersOnly: "Only this Pi's owner can open the bots",
 		setUpTitle: "Set up your bots",

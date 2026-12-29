@@ -4,10 +4,13 @@ import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
 import { useSeen } from "./bots-data.ts";
 
+/** `starting`: its session is being made; `asks`: it waits for something of the person. */
+export type ThreadState = "starting" | "working" | "asks" | "new" | "done" | "failed" | "stopped";
+
 export type Thread = {
 	readonly conversation: ConversationKey;
 	readonly title: string;
-	readonly state: "working" | "new" | "done" | "failed" | "stopped";
+	readonly state: ThreadState;
 	/** When something last happened in it. */
 	readonly at: number;
 };

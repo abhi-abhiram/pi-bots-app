@@ -91,6 +91,21 @@
 	display: none;
 }
 
+/* Beside Start thread: as long as there is room. */
+.started {
+	flex: 0 1 auto;
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--semantic-color-text-secondary);
+}
+
+.ask {
+	display: grid;
+	gap: var(--semantic-dimension-space-gap-medium);
+}
+
 .fresh {
 	flex: none;
 	font-weight: 600;

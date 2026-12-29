@@ -15,7 +15,7 @@ import styles from "./bots.module.css";
 import { useBotOf } from "./bots-data.ts";
 import { messages } from "./messages.ts";
 import { ThreadsPane } from "./panes.ts";
-import { ThreadState } from "./thread-parts.tsx";
+import { ThreadMark } from "./thread-parts.tsx";
 import { type ThreadHit, ThreadSearch } from "./threads-contract.ts";
 import { type Thread, useThreads } from "./threads-data.ts";
 
@@ -123,11 +123,7 @@ function ThreadRow({ session, row: { conversation, title, state, at }, hit }: Th
 		<button type="button" className={styles.thread} onClick={open}>
 			<span className={styles.cardHead}>
 				<span className={styles.title}>{title}</span>
-				{state === "archived" ? (
-					<span className={styles.quiet}>{t("putAway")}</span>
-				) : (
-					<ThreadState state={state} />
-				)}
+				{state === "archived" ? <span className={styles.quiet}>{t("putAway")}</span> : <ThreadMark state={state} />}
 			</span>
 			{hit !== undefined && <span className={styles.quiet}>{hit.line}</span>}
 			{at > 0 && (

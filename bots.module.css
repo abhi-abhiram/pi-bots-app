@@ -114,6 +114,10 @@
 	gap: var(--semantic-dimension-space-gap-medium);
 }
 
+.undo {
+	justify-self: end;
+}
+
 .ask {
 	display: grid;
 	gap: var(--semantic-dimension-space-gap-medium);

@@ -237,18 +237,26 @@ function useResult(
 /** At the top of a thread: what it knows from the chat, folded. */
 export const FromChatNote = ({ entry }: EntryRendererProps<FromChat>) => <Background from={entry.data} />;
 
+/** What a thread starts with: background, folded, or a moved topic, open, with the bot's note on it. */
 export function Background({ from }: { readonly from: FromChat }) {
 	const { t } = useMessages(messages);
-	const { messages: said } = from;
+	const { moved, messages: said, leftOut, note } = from;
 	return (
-		<details className={styles.fromChat}>
-			<summary>{t("background", said.length)}</summary>
-			{said.map(({ who, at, text }) => (
+		<details className={styles.fromChat} open={moved}>
+			<summary>{t(moved ? "movedHere" : "background", said.length)}</summary>
+			{leftOut > 0 && <Text className={styles.quiet}>{t("leftOut", leftOut)}</Text>}
+			{said.map(({ who, name, at, text }) => (
 				<div key={`${at} ${who} ${text.length}`}>
-					<Text className={styles.quiet}>{who === "person" ? t("you") : t("theBot")}</Text>
+					<Text className={styles.quiet}>{who === "person" ? t("you") : who === "bot" ? t("theBot") : name}</Text>
 					<p className={styles.text}>{text}</p>
 				</div>
 			))}
+			{note !== "" && (
+				<div>
+					<Text className={styles.quiet}>{t("itsNote")}</Text>
+					<p className={styles.text}>{note}</p>
+				</div>
+			)}
 		</details>
 	);
 }

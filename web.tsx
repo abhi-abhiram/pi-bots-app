@@ -12,8 +12,16 @@ import { NEW_BOT_SECTION, NewBot } from "./new-bot.tsx";
 import { MemoryPane, ThreadsPane } from "./panes.ts";
 import { botsPlugin } from "./plugin.ts";
 import { ToProject, ToProjectButton, toProjectRoute } from "./project-parts.tsx";
-import { AccessRoute, ThreadAskEntry, ThreadCardEntry, ThreadLineEntry } from "./sessions-contract.ts";
-import { AskNote, LineCard, SessionCard } from "./sessions-parts.tsx";
+import {
+	AccessRoute,
+	ThreadAskEntry,
+	ThreadBackEntry,
+	ThreadCardEntry,
+	ThreadLineEntry,
+	ThreadMovedEntry,
+	ThreadStayedEntry,
+} from "./sessions-contract.ts";
+import { AskNote, BackMark, LineCard, MovedCard, SessionCard, StayedMark } from "./sessions-parts.tsx";
 import { FromChatNote, ResultMark, StartThreadButton, TakenBackMark, ThreadCard, TopicMark } from "./thread-parts.tsx";
 import { THREADS_SECTION } from "./thread-rail.tsx";
 import { FromChatEntry, ThreadEntry, ThreadResultEntry } from "./threads-contract.ts";
@@ -33,6 +41,9 @@ export default defineFacet((_host, self) => {
 	entryRenderer(self, ThreadCardEntry, SessionCard);
 	entryRenderer(self, ThreadLineEntry, LineCard);
 	entryRenderer(self, ThreadAskEntry, AskNote);
+	entryRenderer(self, ThreadMovedEntry, MovedCard);
+	entryRenderer(self, ThreadBackEntry, BackMark);
+	entryRenderer(self, ThreadStayedEntry, StayedMark);
 	entryRenderer(self, ThreadEntry, ThreadCard);
 	entryRenderer(self, ThreadResultEntry, ResultMark);
 	entryRenderer(self, FromChatEntry, FromChatNote);

@@ -83,6 +83,21 @@ export const messages = botsPlugin.messages({
 		workingWhy: "Works on its own. You can keep chatting here.",
 		background: (count: number) =>
 			count === 1 ? "Knows the chat's last message" : `Knows the chat's last ${count} messages`,
+		movedHere: (count: number) =>
+			count === 1 ? "1 message moved here from the chat" : `${count} messages moved here from the chat`,
+		leftOut: (count: number) =>
+			count === 1
+				? "1 older message did not fit and stayed there"
+				: `${count} older messages did not fit and stayed there`,
+		itsNote: "The bot's note",
+		movedOut: (count: number) =>
+			count === 1 ? "1 message moved to this thread" : `${count} messages moved to this thread`,
+		copiedOut: (count: number) =>
+			count === 1 ? "1 message copied to this thread" : `${count} messages copied to this thread`,
+		moveUndone: "Moved back to this chat. The thread keeps its copy.",
+		undoMove: (title: string) => `Undo moving “${title}”`,
+		movedBack: (title: string) => `“${title}” is back in this chat`,
+		stayed: (title: string) => `“${title}” couldn't move to a thread. It is still in this chat`,
 		you: "You",
 		theBot: "The bot",
 		memory: "Memory",

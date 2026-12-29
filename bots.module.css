@@ -1,113 +1,23 @@
-/* The bots in the sidebar, on its rows' measures (coding's rail.module.css), and a bot's panel. */
-.groupLabel {
-	display: flex;
-	align-items: center;
-	min-block-size: var(--semantic-dimension-size-medium);
-	padding-inline: var(--rail-row-start, 0) var(--rail-row-end, 0);
-	color: var(--semantic-color-text-secondary);
-}
-
-.line {
-	position: relative;
-	display: flex;
-	align-items: center;
-	gap: var(--semantic-dimension-space-control-gap-large);
-	min-block-size: var(--semantic-dimension-size-medium);
-	padding-inline: var(--rail-row-start, 0) var(--rail-row-end, 0);
-	border-radius: var(--semantic-dimension-radius-small);
-}
-
-.line:hover {
-	background: var(--semantic-color-background-fill-ghost-neutral-hover);
-}
-
-.line[data-here] {
-	background: var(--semantic-color-background-fill-ghost-neutral-active);
-}
-
-.line:has(> .link:focus-visible) {
-	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
-}
-
-.link {
-	flex: 1;
-	min-inline-size: 0;
-	overflow: hidden;
-	color: var(--semantic-color-text-primary);
-	font: var(--semantic-typography-ui-secondary);
-	text-decoration: none;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	outline: none;
-}
-
-/* The whole line opens the bot, under its memory button. */
-.link::after {
-	content: "";
-	position: absolute;
-	inset: 0;
-}
-
-.memory {
-	position: relative;
-	z-index: 1;
-	display: flex;
-	padding: var(--semantic-dimension-space-padding-x-small);
-	color: var(--semantic-color-icon-secondary);
-}
-
-.memory:hover {
-	color: var(--semantic-color-icon-primary);
-}
-
-/* One level in, as the sidebar's own rows below a place. */
-.chats {
-	--rail-depth: 1;
-}
-
-.face {
-	flex: none;
-	inline-size: var(--semantic-dimension-size-icon);
-	block-size: var(--semantic-dimension-size-icon);
-	color: var(--bot);
-}
-
 .modal {
+	inline-size: min(420px, calc(100vw - 32px));
+}
+
+.label {
+	display: grid;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+/* On the measures of the sidebar's own New and Search. */
+.railButton {
+	justify-content: start;
+	inline-size: 100%;
+}
+
+.pane {
 	display: flex;
 	flex-direction: column;
-	inline-size: min(720px, calc(100vw - 48px));
-	block-size: min(760px, calc(100dvh - 48px));
-	padding: 0;
-}
-
-.sheet {
-	display: flex;
-	flex-direction: column;
-	block-size: calc(100dvh - 32px);
-	padding: 0;
-}
-
-.head {
-	display: flex;
-	align-items: center;
-	gap: var(--semantic-dimension-space-gap-medium);
-	padding: var(--semantic-dimension-space-padding-large);
-	border-block-end: 1px solid var(--semantic-color-border-secondary);
-}
-
-.head .face {
-	inline-size: 40px;
-	block-size: 40px;
-}
-
-.grow {
-	flex: 1;
-	min-inline-size: 0;
-}
-
-.body {
-	flex: 1;
-	min-block-size: 0;
+	gap: var(--semantic-dimension-space-gap-large);
+	block-size: 100%;
 	padding: var(--semantic-dimension-space-padding-large);
 	overflow-y: auto;
 }
@@ -117,12 +27,29 @@
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--semantic-dimension-space-gap-medium);
+	padding-block: var(--semantic-dimension-space-padding-small);
+	border-block-start: 1px solid var(--semantic-color-border-secondary);
 	overflow-wrap: anywhere;
 }
 
 .row > :first-child {
 	flex: 1;
 	min-inline-size: 0;
+}
+
+.topic {
+	display: grid;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: start;
+	cursor: pointer;
+}
+
+.topic:hover > :first-child {
+	text-decoration: underline;
 }
 
 .note {
@@ -141,16 +68,6 @@
 	min-block-size: 240px;
 }
 
-.about::first-letter {
-	text-transform: uppercase;
-}
-
 .quiet {
 	color: var(--semantic-color-text-secondary);
-}
-
-@media (width < 48rem) {
-	.line {
-		min-block-size: var(--semantic-dimension-size-large);
-	}
 }

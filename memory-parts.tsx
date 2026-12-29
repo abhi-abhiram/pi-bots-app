@@ -1,15 +1,26 @@
-// A bot's memory in its panel: what it starts every chat with, its notes, and its latest saves, each to change or take
+// A bot's memory beside its chat: what it always knows, its notes, and its latest saves, each to change or take
 // back.
 import { Button, Heading, Stack, Text, TextArea } from "@earendil-works/elanor-react";
 import type { Context } from "@earendil-works/pi-roam/v1";
 import { ErrorLine, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
+import type { SidePartProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import styles from "./bots.module.css";
-import type { BotsHeld } from "./bots-data.ts";
+import { type BotsHeld, useBotOf } from "./bots-data.ts";
 import { type Bot, INDEX, type Memory, type Note } from "./contract.ts";
 import { messages } from "./messages.ts";
 
-export function MemoryParts({ bot, held }: { readonly bot: Bot; readonly held: BotsHeld }) {
+export function MemoryView({ session }: SidePartProps<undefined>) {
+	const { t } = useMessages(messages);
+	const own = useBotOf(session);
+	return (
+		<div className={styles.pane}>
+			{own === undefined ? <Text>{t("ownersOnly")}</Text> : <MemoryParts key={own.bot.id} {...own} />}
+		</div>
+	);
+}
+
+function MemoryParts({ bot, held }: { readonly bot: Bot; readonly held: BotsHeld }) {
 	const { t, locale } = useMessages(messages);
 	const { run, pending, error } = useAction(held);
 	const [memory, setMemory] = useState<Memory>();
@@ -56,7 +67,7 @@ export function MemoryParts({ bot, held }: { readonly bot: Bot; readonly held: B
 			{archived.length > 0 && <Part title={t("archive")}>{lines(archived)}</Part>}
 			<Part title={t("saves")} why={memory.saves.length === 0 ? t("noSaves") : undefined}>
 				{memory.saves.map(({ commit, at, what }) => (
-					<div key={commit} className={`${styles.row} ${styles.note}`}>
+					<div key={commit} className={styles.row}>
 						<div>
 							<Text>{what}</Text>
 							<Text className={styles.quiet} render={<div />}>

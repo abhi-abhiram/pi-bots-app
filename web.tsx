@@ -1,10 +1,11 @@
 // The bots plugin on the page: making a bot, its threads and its memory.
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { ForumIcon, NeurologyIcon } from "@earendil-works/pi-roam/v1/web";
-import { CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
+import { Components, componentOf, ForumIcon, NeurologyIcon, pageHold } from "@earendil-works/pi-roam/v1/web";
+import { CodingRailSections, CodingScreenTitle } from "@earendil-works/pi-roam/v1/web/coding";
 import { modalRouteView } from "@earendil-works/pi-roam/v1/web/kit";
 import { composerPart, entryRenderer, SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { NewBotRoute, TakenBackEntry, TopicEntry } from "./contract.ts";
+import { FacesHold, ScreenTitle } from "./face.tsx";
 import { MemoryButton, MemoryView } from "./memory-parts.tsx";
 import { messages } from "./messages.ts";
 import { NEW_BOT_SECTION, NewBot } from "./new-bot.tsx";
@@ -17,6 +18,8 @@ import { ThreadsButton, ThreadsPanel } from "./threads-panel.tsx";
 
 export default defineFacet((_host, self) => {
 	self.contribute(CodingRailSections, [NEW_BOT_SECTION, THREADS_SECTION]);
+	pageHold(self, FacesHold);
+	self.contribute(Components, [componentOf(CodingScreenTitle, ScreenTitle, { replaces: true })]);
 	modalRouteView(self, { id: NewBotRoute, component: NewBot });
 	composerPart(self, { slot: "controls", part: botsPlugin.id("start-thread"), component: StartThreadButton });
 	composerPart(self, { slot: "footer", part: botsPlugin.id("all-threads"), component: ThreadsButton });

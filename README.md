@@ -10,24 +10,26 @@ A [Pi Roam](https://pi.dev) plugin for bots of your own. A bot is one chat that 
   the chat would no longer have there: a model login, a rule, an agent network or anything else that came from its old
   place, also where another one takes its place; and who can no longer open it, as its project is Private. Until you go
   on, nothing is made, stored or moved. To go back, see [Moving a bot back](#moving-a-bot-back).
-- **Start thread**: beside Send. What you typed becomes a thread that works beside the chat, also while the bot is
-  answering there. It starts with the bot's memory, your text, and the chat's last messages as background (at most six,
-  each cut at 1,500 characters). It takes text only, no files or mentions; a prompt template (`/name`) is filled in as
-  Send does.
-- **Threads**: each has a card in the chat with its state and its newest answer. Press it to open the thread beside the
-  chat (on a phone, in its place) and reply there. The bot reads a thread's answer, or that it failed or was stopped, with
-  your next message in the chat.
-- **In the sidebar**, below Pinned: the threads that ask for you, which work, failed or have a result you haven't read.
-  Five for each bot, then how many more. A bot with none takes no room.
-- **All threads**, from there or from Threads in the chat: every thread, the newest first, to archive or bring back, and a
-  search of their titles and of what was said in them.
-- The bot can start threads too. Those show in the chat as Pi Roam's own subagents do, and their report gets an answer.
+- **Start thread**: beside Send. What you typed becomes a thread, a chat of its own in the bot's project, that works beside
+  the main chat, also while the bot is answering there. It has the bot's memory and model, your text, and the main chat's
+  last messages as background (at most six, each cut at 1,500 characters). It takes text only, no files or mentions; a
+  prompt template (`/name`) is filled in as Send does. The way to the thread shows at once beside the button; its card
+  comes into the chat when the bot is not answering.
+- **The bot starts threads too**, with a tool of the plugin, when you ask it or the work is long. A thread starts none.
+- **What comes back**: a thread tells the main chat its result in one short line, which the bot reads with your next message
+  and does not answer. Where it says nothing itself, that is the start of its first answer.
+- **In the sidebar**, below Pinned: the threads that ask for you, which start, work, need you, failed or have an answer you
+  haven't read. Five for each bot, then how many more. A bot with none takes no room.
+- **A start that was cut off** goes on by itself: yours while this Pi is open in your browser, the bot's when its chat runs
+  again. It never leaves a second or an empty chat.
 - **Memory**: what the bot always knows, its notes and its latest saves. Edit or forget a note, or undo a save.
 
-A thread is a subagent of the bot's session (`pi.subagents`), so it can be stopped and archived as any subagent. Only a
-session's agents may register one: the plugin's worker does it as them, for an owner who may write to the bot and
-configure it, and only while subagents are switched on there (`threads-worker.ts`). A card written while the bot works
-shows at its next step; the sidebar shows the thread at once.
+## Bots without a project
+
+A bot from before keeps working as it did until you give it a project. Its threads are subagents of its chat
+(`pi.subagents`): each has a card, opens beside the chat, and is in the panel All threads, with a search. Only a session's
+agents may register one: the plugin's worker does it as them (`threads-worker.ts`). They stay readable and usable after the
+bot has a project; new ones are sessions then.
 
 Chats from before have marks where they were cut into topics ("New thread"). They and all messages stay as they were.
 

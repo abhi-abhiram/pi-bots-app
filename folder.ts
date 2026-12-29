@@ -59,8 +59,8 @@ with. When they tell you, write it below in this file, in their words, and save 
 This file is \`../AGENTS.md\` from where you work. Change it when they tell you to behave differently, and commit it:
 \`git commit -m "<what changed>" -- ../AGENTS.md\`.
 
-Longer work goes in a thread, so this chat stays free: start a subagent for it, with a short title as its name, and go on
-here. Don't wait for it. Threads share your memory: read a note again right before you change it.
+Longer work goes in a thread, so this chat stays free: start one with \`abhi__bots__threads__start\` and go on here. Don't
+wait for it. Threads share your memory: read a note again right before you change it.
 
 ## What they want from you
 

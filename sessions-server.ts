@@ -1,0 +1,364 @@
+// A bot's threads as sessions, on the server.
+//
+// What needs a right is done as whoever asked: the owner on the page, or the bot's own agents on their worker. The server
+// acts as itself only to put words into the bot's chat and its thread, which Pi Roam lets server code do.
+//
+// A start is stored before anything is made, so it shows at once and can be gone on with after a stop at any moment. Each
+// step knows whether it was done: the session by the stored id or, stored too late, by its name; its first message and its
+// card by the start's key.
+import {
+	allow,
+	arr,
+	bool,
+	type Ctx,
+	constant,
+	deny,
+	type FacetHost,
+	forbidden,
+	int,
+	invalid,
+	method,
+	nul,
+	obj,
+	PersonId,
+	type PiRoamPrincipal,
+	type Reference,
+	type Self,
+	SessionId,
+	type Static,
+	sessionOf,
+	str,
+	union,
+	until,
+	type Watchable,
+	Workspace,
+	type WorkspaceId,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
+import type { InputAuthor } from "@earendil-works/pi-roam/v1/harness";
+import { admitOwner, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
+import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { messages } from "./messages.ts";
+import { botsPlugin } from "./plugin.ts";
+import { ProjectStore } from "./projects-server.ts";
+import {
+	BotThreads,
+	BotWork,
+	ChatSide,
+	LINE_MAX,
+	type Started,
+	ThreadAskEntry,
+	ThreadCardEntry,
+	ThreadLineEntry,
+} from "./sessions-contract.ts";
+import { quoted } from "./thread-talk.ts";
+import { type FromChat, oneLine } from "./threads-contract.ts";
+
+type Asker = Ctx<PiRoamPrincipal>;
+
+const Row = obj({
+	/** The bot's id, and its main chat when this started. */
+	bot: str(),
+	chat: SessionId,
+	/** One start: asked again, it goes on where it was cut off. */
+	request: str(),
+	/** Its name, no other thread's of the bot. */
+	title: str(),
+	/** What it was asked; emptied once it started. */
+	text: str(),
+	/** Who started it: a person, `name` theirs then, or `null` for the bot. */
+	person: union([PersonId, nul()]),
+	name: str(),
+	at: int({ min: 0 }),
+	session: union([SessionId, nul()]),
+	done: bool(),
+});
+type Row = Static<typeof Row>;
+
+const Stored = botsPlugin.document("bot-threads", {
+	version: 1,
+	schema: obj({ threads: arr(Row) }),
+	persist: true,
+	checkpointWhen: () => true,
+	initial: () => ({ threads: [] }),
+});
+
+/** Every thread that is a session. Server only; it checks no caller. */
+export const ThreadStore = botsPlugin.local("thread-store", {
+	version: 1,
+	params: {},
+	members: {
+		threads: arr(Row),
+		/** Stores a start, its title made unique among the bot's; the one that is there for a request asked before. */
+		add: method(Row, Row),
+		change: method(obj({ request: str(), session: SessionId, done: bool() })),
+		/** Forgets a start that came to nothing. */
+		drop: method(obj({ request: str() })),
+	},
+});
+
+/** How a thread is told what it is, before its first message. */
+const THREAD = `You work in a thread: a chat of its own beside your main chat, with the same memory. The person reads and answers you here; the main chat does not see it. When there is a result the main chat should know, tell it in one short line with abhi__bots__thread__tell.`;
+
+function askText(text: string, from: FromChat | null): string {
+	const background =
+		from === null
+			? ""
+			: `\n\nBackground: the last messages of the main chat, from before this thread was started. They are not your task; use them only to understand it.\n\n<background>\n${quoted(from.messages)}\n</background>`;
+	return `${THREAD}${background}\n\n${text}`;
+}
+
+/** The starts under way on this server, by request: asked for again meanwhile, one is waited for. */
+const underWay = new Map<string, Promise<Started>>();
+
+export type Bot = { readonly id: string; readonly session: SessionId };
+
+function threads(self: Self<PiRoamPrincipal>) {
+	const store = self.get(ThreadStore, {});
+	const { homes } = self.get(ProjectStore, {});
+	const runtime = self.registry(ServerRuntime);
+	const asServer = <T>(act: (root: Asker) => Promise<T>, ctx: Asker): Promise<T> => runtime.value.host.root(act, ctx);
+	const chatSide = <T>(
+		session: SessionId,
+		act: (side: Reference<typeof ChatSide>, root: Asker) => Promise<T>,
+		ctx: Asker,
+	) => asServer(async (root) => act(await root.get(ChatSide, { session }), root), ctx);
+
+	/** A session of this start that was made and not stored: the server stopped right between the two. */
+	const leftBehind = async (project: WorkspaceId, title: string, ctx: Asker): Promise<SessionId | undefined> => {
+		const { children } = await ctx.get(Workspace, { workspace: project });
+		for (const { kind, name, workspace } of (await until(children, () => true, ctx))!.rows) {
+			if (kind !== SessionWorkspace.name || name !== title) continue;
+			const session = sessionOf(workspace);
+			if (store.threads.value.some((row) => row.session === session)) continue;
+			if (!(await chatSide(session, (side, root) => side.used({}, root), ctx))) return session;
+		}
+		return undefined;
+	};
+
+	/** Goes through a start's steps, those left of it, as the caller. */
+	const goOn = async (row: Row, again: boolean, ctx: Asker): Promise<Started> => {
+		const { bot, chat, request, title, person } = row;
+		const project = homes.value.find((home) => home.bot === bot)?.project;
+		if (project === undefined) throw invalid("args", "bots: this bot has no project of its own");
+		const begun = await chatSide(chat, (side, root) => side.begin({ text: row.text }, root), ctx);
+		let session = row.session ?? (again ? ((await leftBehind(project, title, ctx)) ?? null) : null);
+		if (session === null) {
+			const maker = withTicks(await ctx.get(Workspace, { workspace: project }), "make");
+			if (maker === undefined) throw forbidden("bots: you may make no thread in the bot's project");
+			const input = { model: begun.model, shared: false };
+			session = sessionOf(
+				(await maker.makeWorkspace({ kind: SessionWorkspace.name, name: title, input }, ctx)).workspace,
+			);
+		}
+		const thread = session;
+		await store.change({ request, session: thread, done: false }, ctx);
+		await chatSide(thread, (side, root) => side.joined({}, root), ctx);
+		// As this plugin's worker made it.
+		const from = begun.from as FromChat | null;
+		// The bot asks from its main chat, and the thread hears it from there.
+		const author: InputAuthor =
+			person === null
+				? { kind: "agent", session: chat, name: "Main chat" }
+				: { kind: "person", person, name: row.name };
+		await asServer(
+			async (root) =>
+				(await root.get(SessionControl, { session: thread })).send(
+					{
+						text: askText(begun.text, from),
+						author,
+						entry: { kind: ThreadAskEntry.kind, data: { text: begun.text, from } },
+						requestId: request,
+					},
+					root,
+				),
+			ctx,
+		);
+		const card = {
+			request: `card:${request}`,
+			kind: ThreadCardEntry.kind,
+			data: { session: thread, title },
+			text: `${person === null ? "You" : "The person"} started the thread “${title}”, a chat of its own. Don't do its work here, and don't answer this.`,
+		};
+		await chatSide(chat, (side, root) => side.write(card, root), ctx);
+		await store.change({ request, session: thread, done: true }, ctx);
+		return { session: thread, title };
+	};
+
+	const started = (row: Row): Started | undefined =>
+		row.done && row.session !== null ? { session: row.session, title: row.title } : undefined;
+
+	/** Goes on with `row`, once at a time. */
+	const run = (row: Row, again: boolean, ctx: Asker): Promise<Started> => {
+		const { request } = row;
+		const now = underWay.get(request);
+		if (now !== undefined) return now;
+		const mine = goOn(row, again, ctx)
+			.catch(async (error: unknown) => {
+				// Refused before there was a session: nothing to go on with. Anything later, or a stop, goes on.
+				const left = store.threads.value.find((each) => each.request === request);
+				if (left?.session === null && ctx.abortSignal?.aborted !== true)
+					await asServer((root) => store.drop({ request }, root), ctx).catch(() => undefined);
+				throw error;
+			})
+			.finally(() => underWay.delete(request));
+		underWay.set(request, mine);
+		return mine;
+	};
+	const start = async (
+		asked: Pick<Row, "bot" | "chat" | "request" | "title" | "text" | "person" | "name">,
+		ctx: Asker,
+	) => {
+		const known = store.threads.value.find(({ request }) => request === asked.request);
+		const row = known ?? (await store.add({ ...asked, at: Date.now(), session: null, done: false }, ctx));
+		return started(row) ?? run(row, known !== undefined, ctx);
+	};
+	return { store, homes, chatSide, started, run, start };
+}
+
+export function serveThreadSessions(
+	host: FacetHost<PiRoamPrincipal>,
+	botsOf: (self: Self<PiRoamPrincipal>) => Watchable<readonly Bot[]>,
+): void {
+	host.serve(ThreadStore, (_params, self) => {
+		const stored = self.document(Stored);
+		return {
+			threads: self.derive([stored], ([value]) => value.threads),
+			add: async (row, ctx) => {
+				let added = row;
+				await stored.change((draft) => {
+					const known = draft.threads.find(({ request }) => request === row.request);
+					const names = new Set(draft.threads.filter(({ bot }) => bot === row.bot).map(({ title }) => title));
+					let title = row.title;
+					for (let n = 2; names.has(title); n++) title = `${row.title} (${n})`;
+					added = known === undefined ? { ...row, title } : { ...known };
+					if (known === undefined) draft.threads.push(added);
+				}, ctx);
+				return { ...added };
+			},
+			change: async ({ request, session, done }, ctx) => {
+				await stored.change((draft) => {
+					const row = draft.threads.find((each) => each.request === request);
+					if (row === undefined) return;
+					row.session = session;
+					row.done = done;
+					if (done) row.text = "";
+				}, ctx);
+				return null;
+			},
+			drop: async ({ request }, ctx) => {
+				await stored.change((draft) => {
+					draft.threads = draft.threads.filter((row) => row.request !== request);
+				}, ctx);
+				return null;
+			},
+		};
+	});
+	host.serve(
+		BotThreads,
+		(_params, principal, _admitted, self) => {
+			const { store, started, run, start } = threads(self);
+			const bots = botsOf(self);
+			/** A person's own starts, apart from any other's. */
+			const own = principal.kind === "person" ? `${principal.person}:` : undefined;
+			return {
+				threads: self.derive([store.threads], ([rows]) =>
+					rows.map(({ bot, title, session, at, done, request }) => ({
+						bot,
+						title,
+						session,
+						at,
+						done,
+						mine: own !== undefined && request.startsWith(own) ? request.slice(own.length) : null,
+					})),
+				),
+				start: async ({ session, text: typed, request }, ctx) => {
+					const bot = bots.value.find((each) => each.session === session);
+					if (bot === undefined) throw forbidden("bots: that is no bot's chat");
+					const text = typed.trim();
+					if (principal.kind !== "person" || text === "")
+						throw invalid("args", "bots: an empty thread", { message: messages.message("threadPlain") });
+					const { person, name } = principal;
+					const title = oneLine(text, 60);
+					return start(
+						{ bot: bot.id, chat: session, request: `${own}${request}`, title, text, person, name },
+						ctx,
+					);
+				},
+				resume: async ({ request }, ctx) => {
+					const row = store.threads.value.find((each) => each.request === `${own}${request}`);
+					if (own === undefined || row === undefined)
+						throw invalid("args", "bots: no such start", { message: messages.message("gone") });
+					return started(row) ?? run(row, true, ctx);
+				},
+			};
+		},
+		{ admit: admitOwner },
+	);
+	host.serve(
+		BotWork,
+		({ session }, _principal, _admitted, self) => {
+			const { store, homes, chatSide, run, start } = threads(self);
+			const bots = botsOf(self);
+			const isChat = (now: readonly Bot[], homed: readonly { readonly bot: string }[]) => {
+				const bot = now.find((each) => each.session === session)?.id;
+				return bot !== undefined && homed.some((home) => home.bot === bot) ? bot : undefined;
+			};
+			const thisBot = () => {
+				const bot = isChat(bots.value, homes.value);
+				if (bot === undefined) throw forbidden("bots: only a bot's main chat starts threads");
+				return bot;
+			};
+			return {
+				is: self.derive([bots, homes, store.threads], ([now, homed, rows]) =>
+					isChat(now, homed) !== undefined
+						? "chat"
+						: rows.some((row) => row.session === session)
+							? "thread"
+							: "none",
+				),
+				start: ({ title, text, request }, ctx) =>
+					start(
+						{
+							bot: thisBot(),
+							chat: session,
+							request: `${session}:${request}`,
+							title,
+							text,
+							person: null,
+							name: "",
+						},
+						ctx,
+					),
+				resume: async (_args, ctx) => {
+					for (const row of store.threads.value)
+						if (row.chat === session && row.person === null && !row.done) await run(row, true, ctx);
+					return null;
+				},
+				tell: async ({ line, request }, ctx) => {
+					const thread = store.threads.value.find((row) => row.session === session);
+					// The bot's chat now: it may have been made again since.
+					const chat = bots.value.find(({ id }) => id === thread?.bot)?.session;
+					if (thread === undefined || chat === undefined)
+						throw forbidden("bots: only a bot's thread tells its main chat");
+					const { title } = thread;
+					const said = oneLine(line, LINE_MAX);
+					const entry = {
+						request: `tell:${session}:${request}`,
+						kind: ThreadLineEntry.kind,
+						data: { session, title, line: said },
+						text: `Thread “${title}”: ${said} (For your information; don't answer this.)`,
+					};
+					await chatSide(chat, (side, root) => side.write(entry, root), ctx);
+					return null;
+				},
+			};
+		},
+		{
+			admit: ({ session }, principal) =>
+				constant(
+					principal.kind === "worker" && principal.session === session ? allow({}) : deny("bots: its worker only"),
+				),
+		},
+	);
+}

@@ -32,6 +32,7 @@ import { forgetNote, makeFolder, readMemory, undoSave, writeNote } from "./folde
 import { messages } from "./messages.ts";
 import { botsPlugin } from "./plugin.ts";
 import { projects, serveProjects } from "./projects-server.ts";
+import { serveThreadSessions } from "./sessions-server.ts";
 import { oneLine, ThreadStarter } from "./threads-contract.ts";
 
 /** As stored: a change here needs a new version of the document, so it stays apart from the contract's. */
@@ -77,6 +78,7 @@ const PINNED = "pi.coding.pinned";
 
 export default defineFacet((host) => {
 	serveProjects(host);
+	serveThreadSessions(host, (self) => self.get(BotStore, {}).bots);
 	host.serve(BotStore, (_params, self) => {
 		const stored = self.document(Stored);
 		const seen = self.document(StoredSeen);

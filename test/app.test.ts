@@ -2,7 +2,7 @@
 // to a folder to keep screenshots.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -107,7 +107,7 @@ it("makes a bot, runs threads beside its chat, and changes what it remembers", a
 		};
 		const card = (title: string, state: string) => named(`Open thread “${title}”: ${state}`);
 		const rail = (title: string, state: string) =>
-			`[...document.querySelectorAll("nav a")].some((e) => e.innerText.replace(/\\s+/g, " ").trim() === ${JSON.stringify(`${title} ${state}`.trim())})`;
+			`[...document.querySelectorAll("nav a")].some((e) => [e.innerText, ...[...e.querySelectorAll("[role=img]")].map((mark) => mark.ariaLabel)].join(" ").replace(/\\s+/g, " ").trim() === ${JSON.stringify(`${title} ${state}`.trim())})`;
 
 		// A thread runs to its end while the main chat works on its own answer.
 		await say("What is open from yesterday?");
@@ -159,6 +159,26 @@ it("makes a bot, runs threads beside its chat, and changes what it remembers", a
 		await until("it seen, from the sidebar", rail("Compare trains", ""));
 		await until("it beside the chat", `document.querySelectorAll("[contenteditable=true]").length === 2`);
 		await shot("from-sidebar");
+
+		// A prompt template is filled in, as Send does; and a card shows its thread at work with Pi Roam's own mark.
+		const prompts = join(repository, "melina", "memory", ".pi");
+		await mkdir(join(prompts, "prompts"), { recursive: true });
+		await writeFile(join(prompts, "prompts", "books.md"), "List books about $1, please.\n");
+		await rm(join(repository, "thread"));
+		await browser.evaluate(`document.querySelector("[contenteditable=true]").focus()`);
+		await browser.call("Input.insertText", { text: "/books sea" });
+		await press("Start thread");
+		await until(
+			"the mark on the card",
+			`${card("/books sea", "Working")}?.querySelector("[role=img][aria-label=Working]") !== null`,
+		);
+		await until("the mark in the sidebar", rail("/books sea", "Working"));
+		await shot("working-marks");
+		await press("Open thread “/books sea”: Working");
+		await shows("List books about sea, please.");
+		await writeFile(join(repository, "thread"), "");
+		await rm(prompts, { recursive: true });
+		await until("it done", rail("/books sea", ""));
 
 		// Marks and messages from before.
 		const [bot] = await page.server.host.root(async (ctx) => (await ctx.get(Bots, {})).bots.value, context, {

@@ -41,18 +41,26 @@ A new thread gets a copy of the roles the bot itself has at places outside its p
 - **Pi Roam decides who may pass a role on**: you, or the bot, where they are Admin. Started by a bot that is only Editor
   somewhere, a thread has no role there. It starts all the same, and its Access says what is missing.
 - **Access**, below the thread's text field, names the places. There you take one back, or all.
-- Roles on single things, rather than places, are not copied, and not named as missing either.
+- Taking a place back never opens it by a role above it: the thread is then kept out there.
+- Roles that other plugins add are not copied; its Access names them as missing. Roles on single things, rather than places,
+  are not copied, and not named either.
 
-**Afterwards.** A thread is compared with its bot before every request to its model, and with all it reaches when its worker
-starts. Where the bot has less now, a thread that is Admin there gives the rest up itself; any other waits, says so, and
-goes on once you press "Take back what is too much". Between two requests a change of the bot's roles is not noticed. A role
-you gave the thread yourself in Share is left alone.
+**Afterwards.** Before each request to its model, a thread is compared with its bot over all it reaches: also a place the bot
+is kept out of since, and a role the thread gave itself where it is Admin, on a place or a single thing. Where the bot has
+less now, a thread that is Admin there gives the rest up itself; any other waits, says so, and goes on once you press "Take
+back what is too much". It also waits, and says why, while its access can't be read, or can't be compared because the bot's
+main chat is archived. A role a person gave the thread in Share is left alone, unless it is the very one the plugin gave.
 
 **Restore.** Pi Roam's Archive takes a thread's roles away and its Restore brings them back, also where the bot has lost its
 own meanwhile. Pi Roam offers a plugin no say in that, so for a moment the restored thread has the role. It can't use it: on
-its new worker the check above runs before its first request and before any tool call. What the plugin can't hold back:
+its new worker the check above runs before its first request and before any tool call.
 
-- A call that only reads and was running when the thread was archived is run again before the check.
+What the plugin can't hold back:
+
+- Once a request has passed, all it leads to runs to its end, a long script too, also when the bot loses a role or the thread
+  has to wait meanwhile. A role that is taken from the thread itself is gone for the script as well.
+- A call that Pi Roam marks as safe to repeat and that was running when the thread was archived is run again before the
+  check. Those are mostly calls that read, but also some that write, such as a rename, or opening a terminal with a command.
 - A thing you mention in your message is read with the thread's access as you send it.
 - With this plugin switched off there is no check, and the roles stay.
 

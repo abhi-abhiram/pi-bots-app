@@ -11,10 +11,11 @@ import { NEW_BOT_SECTION, NewBot } from "./new-bot.tsx";
 import { MemoryPane } from "./panes.ts";
 import { botsPlugin } from "./plugin.ts";
 import { ResultMark, StartThreadButton, TakenBackMark, ThreadCard, TopicMark } from "./thread-parts.tsx";
+import { THREADS_SECTION } from "./thread-rail.tsx";
 import { ThreadEntry, ThreadResultEntry } from "./threads-contract.ts";
 
 export default defineFacet((_host, self) => {
-	self.contribute(CodingRailSections, [NEW_BOT_SECTION]);
+	self.contribute(CodingRailSections, [NEW_BOT_SECTION, THREADS_SECTION]);
 	modalRouteView(self, { id: NewBotRoute, component: NewBot });
 	composerPart(self, { slot: "controls", part: botsPlugin.id("start-thread"), component: StartThreadButton });
 	composerPart(self, { slot: "footer", part: botsPlugin.id("memory"), component: MemoryButton });

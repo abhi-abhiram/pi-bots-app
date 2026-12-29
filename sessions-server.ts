@@ -20,6 +20,7 @@ import {
 	method,
 	nul,
 	obj,
+	opt,
 	PersonId,
 	type PiRoamPrincipal,
 	type Reference,
@@ -38,6 +39,7 @@ import {
 import type { InputAuthor } from "@earendil-works/pi-roam/v1/harness";
 import { admitOwner, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { copyRoles, exceeds, excess, Given, lower, Missing, ownRows, type Parties, takeBack } from "./access.ts";
 import { messages } from "./messages.ts";
 import { botsPlugin } from "./plugin.ts";
 import { ProjectStore } from "./projects-server.ts";
@@ -72,6 +74,12 @@ const Row = obj({
 	at: int({ min: 0 }),
 	session: union([SessionId, nul()]),
 	done: bool(),
+	/** The roles it was given, those it was not, and whether it waits with more than its bot has. */
+	given: arr(Given),
+	missing: arr(Missing),
+	held: bool(),
+	/** How often the plugin changed its access. */
+	changes: int({ min: 0 }),
 });
 type Row = Static<typeof Row>;
 
@@ -92,6 +100,7 @@ export const ThreadStore = botsPlugin.local("thread-store", {
 		/** Stores a start, its title made unique among the bot's; the one that is there for a request asked before. */
 		add: method(Row, Row),
 		change: method(obj({ request: str(), session: SessionId, done: bool() })),
+		setAccess: method(obj({ request: str(), given: arr(Given), missing: opt(arr(Missing)), held: bool() })),
 		/** Forgets a start that came to nothing. */
 		drop: method(obj({ request: str() })),
 	},
@@ -129,6 +138,18 @@ function threads(self: Self<PiRoamPrincipal>) {
 		act: (side: Reference<typeof ChatSide>, root: Asker) => Promise<T>,
 		ctx: Asker,
 	) => asServer(async (root) => act(await root.get(ChatSide, { session }), root), ctx);
+
+	const reads = {
+		placesOf: (session: SessionId, ctx: Asker) => chatSide(session, (side, root) => side.places({}, root), ctx),
+	};
+	/** The parties of a thread's access; the chat is the bot's now, which may have been made again since. */
+	const partiesOf = ({ bot, session }: Row, bots: readonly Bot[]): Parties | undefined => {
+		const project = homes.value.find((home) => home.bot === bot)?.project;
+		const chat = bots.find(({ id }) => id === bot)?.session;
+		return project === undefined || chat === undefined || session === null
+			? undefined
+			: { chat, thread: session, project };
+	};
 
 	/** A session of this start that was made and not stored: the server stopped right between the two. */
 	const leftBehind = async (project: WorkspaceId, title: string, ctx: Asker): Promise<SessionId | undefined> => {
@@ -172,7 +193,7 @@ function threads(self: Self<PiRoamPrincipal>) {
 		const archived = new Map(rows.map(({ workspace, archived }) => [workspace, archived]));
 		if (session !== null && archived.get(session) === true) {
 			await store.change({ request, session, done: true }, ctx);
-			return { session, title };
+			return { session, title, missing: row.missing };
 		}
 		const deleted = session !== null && !archived.has(session);
 		if (!deleted && archived.get(chat) === false) return undefined;
@@ -201,6 +222,12 @@ function threads(self: Self<PiRoamPrincipal>) {
 		const thread = session;
 		await store.change({ request, session: thread, done: false }, ctx);
 		await chatSide(thread, (side, root) => side.joined({}, root), ctx);
+		const parties = { chat, thread, project };
+		const plan = async (given: readonly Given[]) => {
+			await store.setAccess({ request, given: [...given], held: false }, ctx);
+		};
+		const { given, missing } = await copyRoles(reads, parties, plan, ctx);
+		await store.setAccess({ request, given: [...given], missing: [...missing], held: false }, ctx);
 		// As this plugin's worker made it.
 		const from = begun.from as FromChat | null;
 		// The bot asks from its main chat, and the thread hears it from there.
@@ -229,11 +256,11 @@ function threads(self: Self<PiRoamPrincipal>) {
 		};
 		await chatSide(chat, (side, root) => side.write(card, root), ctx);
 		await store.change({ request, session: thread, done: true }, ctx);
-		return { session: thread, title };
+		return { session: thread, title, missing: [...missing] };
 	};
 
 	const started = (row: Row): Started | undefined =>
-		row.done && row.session !== null ? { session: row.session, title: row.title } : undefined;
+		row.done && row.session !== null ? { session: row.session, title: row.title, missing: row.missing } : undefined;
 
 	/** Goes on with the start `request` as it is stored now, once at a time. */
 	const run = (request: string, again: boolean, ctx: Asker): Promise<Started> => {
@@ -260,7 +287,7 @@ function threads(self: Self<PiRoamPrincipal>) {
 		ctx: Asker,
 	) => {
 		const known = store.threads.value.find(({ request }) => request === asked.request);
-		if (known === undefined) await store.add({ ...asked, at: Date.now(), session: null, done: false }, ctx);
+		if (known === undefined) await store.add({ ...asked, ...NEW, at: Date.now() }, ctx);
 		return run(asked.request, known !== undefined, ctx);
 	};
 	/** Ends the start `request`, which its person stopped; one whose thread was asked already goes on. */
@@ -273,8 +300,11 @@ function threads(self: Self<PiRoamPrincipal>) {
 			await run(request, true, ctx);
 		else await undo(row, ctx);
 	};
-	return { store, homes, chatSide, run, start, cancel };
+	return { store, homes, reads, partiesOf, chatSide, run, start, cancel };
 }
+
+/** A start nothing was done of yet. */
+const NEW = { session: null, done: false, given: [], missing: [], held: false, changes: 0 };
 
 export function serveThreadSessions(
 	host: FacetHost<PiRoamPrincipal>,
@@ -306,6 +336,17 @@ export function serveThreadSessions(
 				}, ctx);
 				return null;
 			},
+			setAccess: async ({ request, given, missing, held }, ctx) => {
+				await stored.change((draft) => {
+					const row = draft.threads.find((each) => each.request === request);
+					if (row === undefined) return;
+					row.given = given;
+					row.held = held;
+					row.changes += 1;
+					if (missing !== undefined) row.missing = missing;
+				}, ctx);
+				return null;
+			},
 			drop: async ({ request }, ctx) => {
 				await stored.change((draft) => {
 					draft.threads = draft.threads.filter((row) => row.request !== request);
@@ -317,18 +358,28 @@ export function serveThreadSessions(
 	host.serve(
 		BotThreads,
 		(_params, principal, _admitted, self) => {
-			const { store, run, start } = threads(self);
+			const { store, reads, partiesOf, run, start } = threads(self);
 			const bots = botsOf(self);
+			const threadOf = (session: SessionId) => {
+				const row = store.threads.value.find((each) => each.session === session);
+				const parties = row === undefined ? undefined : partiesOf(row, bots.value);
+				if (row === undefined || parties === undefined) throw forbidden("bots: that is no bot's thread");
+				return { row, parties };
+			};
+			const mayNot = () => forbidden("bots: no Share there", { message: messages.message("notTaken") });
 			/** A person's own starts, apart from any other's. */
 			const own = principal.kind === "person" ? `${principal.person}:` : undefined;
 			return {
 				threads: self.derive([store.threads], ([rows]) =>
-					rows.map(({ bot, title, session, at, done, request }) => ({
+					rows.map(({ bot, title, session, at, done, request, missing, held, changes }) => ({
 						bot,
 						title,
 						session,
 						at,
 						done,
+						missing,
+						held,
+						changes,
 						mine: own !== undefined && request.startsWith(own) ? request.slice(own.length) : null,
 					})),
 				),
@@ -350,6 +401,29 @@ export function serveThreadSessions(
 					if (own === undefined || row === undefined) throw gone();
 					return run(row.request, true, ctx);
 				},
+				access: async ({ session }, ctx) => {
+					const { parties } = threadOf(session);
+					const rows = await ownRows(reads, session, parties.project, ctx);
+					return rows.map(({ place: { workspace, name }, role }) => ({ workspace, name, role }));
+				},
+				takeBack: async ({ session, workspace }, ctx) => {
+					const { row, parties } = threadOf(session);
+					const left = await takeBack(reads, parties, workspace, ctx);
+					const given = row.given.filter(
+						(each) => left.includes(each.workspace) || (workspace !== null && each.workspace !== workspace),
+					);
+					const held = (await excess(reads, parties, given, ctx)).length > 0;
+					await store.setAccess({ request: row.request, given, held }, ctx);
+					if (left.length > 0) throw mayNot();
+					return null;
+				},
+				lower: async ({ session }, ctx) => {
+					const { row, parties } = threadOf(session);
+					const { given, left } = await lower(reads, parties, row.given, ctx);
+					await store.setAccess({ request: row.request, given: [...given], held: left.length > 0 }, ctx);
+					if (left.length > 0) throw mayNot();
+					return null;
+				},
 			};
 		},
 		{ admit: admitOwner },
@@ -357,7 +431,7 @@ export function serveThreadSessions(
 	host.serve(
 		BotWork,
 		({ session }, _principal, _admitted, self) => {
-			const { store, homes, chatSide, run, start, cancel } = threads(self);
+			const { store, homes, reads, partiesOf, chatSide, run, start, cancel } = threads(self);
 			const bots = botsOf(self);
 			const isChat = (now: readonly Bot[], homed: readonly { readonly bot: string }[]) => {
 				const bot = now.find((each) => each.session === session)?.id;
@@ -401,6 +475,22 @@ export function serveThreadSessions(
 				cancel: async ({ request }, ctx) => {
 					await cancel(`${session}:${request}`, ctx);
 					return null;
+				},
+				check: async ({ whole }, ctx) => {
+					const row = store.threads.value.find((each) => each.session === session);
+					if (row === undefined || row.given.length === 0) return true;
+					const parties = partiesOf(row, bots.value);
+					if (parties !== undefined && !whole && !row.held && !(await exceeds(parties, row.given, ctx)))
+						return true;
+					// Without its bot there is nothing it could have a copy of.
+					const { given, left } =
+						parties === undefined
+							? { given: row.given, left: row.given }
+							: await lower(reads, parties, row.given, ctx);
+					const held = left.length > 0;
+					if (held !== row.held || given !== row.given)
+						await store.setAccess({ request: row.request, given: [...given], held }, ctx);
+					return !held;
 				},
 				tell: async ({ line, request }, ctx) => {
 					const thread = store.threads.value.find((row) => row.session === session);

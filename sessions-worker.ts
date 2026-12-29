@@ -3,6 +3,10 @@
 //
 // A thread tells it with its tool, in words of its own. Where it answered for the first time without doing so, the start of
 // that answer is told; later answers are the person's conversation there, and the thread's to tell.
+//
+// A thread checks that it has no more access than its bot before each request to its model and, on a new worker, before
+// any tool call. Pi Roam's own Restore brings an archived thread's roles back and starts a new worker, so it is checked then
+// too: until it is settled the thread waits. A hook that throws is passed over, so this one never does.
 import {
 	allow,
 	BACKGROUND_CONTEXT,
@@ -16,9 +20,11 @@ import {
 	type FacetHost,
 	invalid,
 	obj,
+	PI_WORKSPACE,
 	type PiRoamPrincipal,
 	type Reference,
 	type RegistryValue,
+	RolePlaces,
 	str,
 	until,
 } from "@earendil-works/pi-roam/v1";
@@ -32,6 +38,7 @@ import {
 	GenerationTask,
 	hook,
 	hookTask,
+	ToolTask,
 	WorkerRuntime,
 } from "@earendil-works/pi-roam/v1/worker";
 import {
@@ -54,6 +61,9 @@ const EXPAND_MS = 10_000;
 /** How long to wait before the server is asked again. */
 const RETRY_MS = 5_000;
 
+/** How long a thread that waits for its access rests before it looks again. */
+const CHECK_MS = 2_000;
+
 type Sources = {
 	readonly settings: RegistryValue<SessionSettings | undefined | null>;
 	readonly harness: RegistryValue<OpenHarness | undefined>;
@@ -67,6 +77,15 @@ const WrittenDoc = defineDocFamily<{ done: boolean }, null>({
 	scope: "session",
 	family: true,
 	initial: () => ({ done: false }),
+	checkpointWhen: () => true,
+});
+
+/** Set in a thread before it gets any role, and never taken off: other sessions are not held up by asking the server. */
+const ThreadDoc = defineDoc<{ thread: boolean }>({
+	kind: botsPlugin.id("is-thread"),
+	version: 1,
+	scope: "session",
+	initial: () => ({ thread: false }),
 	checkpointWhen: () => true,
 });
 
@@ -97,6 +116,21 @@ const asked = <T>(
 		async (root) => act(await root.get(BotWork, { session: runtime.value.session }), root),
 		context,
 	);
+
+/** Waits until the thread has no more access than its bot; for a stop, no longer than `context`. */
+async function settled(sources: Sources, whole: boolean, context: Context): Promise<void> {
+	while (context.abortSignal?.aborted !== true) {
+		const clean = await asked(sources, (work, root) => work.check({ whole }, root), context).catch(() => false);
+		if (clean) return;
+		await new Promise<void>((resume) => {
+			const timer = setTimeout(resume, CHECK_MS);
+			context.abortSignal?.addEventListener("abort", () => {
+				clearTimeout(timer);
+				resume();
+			});
+		});
+	}
+}
 
 /** Tells the main chat of a thread's first answer, which the thread itself told nothing of. */
 const telling = (sources: Sources) =>
@@ -144,7 +178,9 @@ const startTool = (sources: Sources) =>
 		replay: "safe",
 		description:
 			"Starts a thread, a chat of its own beside this one, and gives it work: for anything long, so this chat stays free. " +
-			"Use it rather than a subagent, also where your own instructions still say to use one. It has your memory and gets this chat's last messages as background. It works at " +
+			"Use it rather than a subagent, also where your own instructions still say to use one. It has your memory and gets " +
+			"this chat's last messages as background. It gets your roles in " +
+			"other places, as far as you may pass them on; `missing` names the rest. It works at " +
 			"once and tells you a line when there is a result: don't wait for it, and don't do its work here.",
 		parameters: obj({
 			title: described(str({ min: 1, max: 60 }), "What it is about, in a few words."),
@@ -196,12 +232,30 @@ export function serveSessionsWorker(host: FacetHost<PiRoamPrincipal>): void {
 		};
 		const { is } = self.get(BotWork, { session: sources.runtime.value.session });
 		const Telling = telling(sources);
+		/** Whether this worker checked its thread's access: a restore starts a new one. */
+		let checked = false;
 		const always = defineExtension({
 			name: botsPlugin.id("bot-sessions"),
 			// In every session: what a worker left goes on before it knows what it is.
 			tasks: [Telling],
 			hooks: [
+				hook(ToolTask, {
+					beforeTool: async (_call, api, context) => {
+						if (checked || (await api.snapshot(ThreadDoc, context))?.thread !== true) return undefined;
+						await settled(sources, true, context);
+						if (context.abortSignal?.aborted) return { block: "bots: stopped before its access was checked" };
+						checked = true;
+						return undefined;
+					},
+				}),
 				hook(GenerationTask, {
+					beforeRequest: async (_request, api, context) => {
+						const doc = await api.snapshot(ThreadDoc, context).catch(() => ({ thread: true }));
+						if (doc?.thread !== true) return undefined;
+						await settled(sources, !checked, context);
+						if (!context.abortSignal?.aborted) checked = true;
+						return undefined;
+					},
 					afterRun: async (run, api, context) => {
 						const known = sources.settings.value;
 						if (is.value !== "thread" || known?.known !== true) return undefined;
@@ -260,8 +314,23 @@ export function serveSessionsWorker(host: FacetHost<PiRoamPrincipal>): void {
 				},
 				joined: async (_args, ctx) => {
 					await until(is, (now) => now === "thread", ctx);
+					const { open } = await chatOf(sources, ctx);
+					await open.durable.commit(async (tx) => {
+						(await tx.doc(ThreadDoc)).thread = true;
+					}, ctx);
 					return null;
 				},
+				places: (_args, ctx) =>
+					sources.runtime.value.host.root(async (root) => {
+						const all = { under: PI_WORKSPACE, kind: "", containers: false, makes: "", activity: false };
+						const { list } = await root.get(RolePlaces, all);
+						return (await until(list, () => true, root))!.rows.map(({ workspace, name, role, path }) => ({
+							workspace,
+							name,
+							role,
+							above: path.map((step) => step.workspace).filter((step) => step !== workspace),
+						}));
+					}, ctx),
 				write: async ({ request, kind, data, text }, ctx) => {
 					const { open, chat } = await chatOf(sources, ctx);
 					await open.durable.commit(async (tx) => {

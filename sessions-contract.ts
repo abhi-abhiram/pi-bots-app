@@ -2,6 +2,7 @@
 import {
 	arr,
 	bool,
+	described,
 	int,
 	method,
 	nul,
@@ -14,10 +15,15 @@ import {
 	str,
 	union,
 	unknown,
+	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { Missing, Reached } from "./access.ts";
 import { botsPlugin } from "./plugin.ts";
 import { type FromChat, RequestKey, ThreadText } from "./threads-contract.ts";
+
+/** The dialog with a thread's access; its piece is the thread's session. */
+export const AccessRoute = botsPlugin.modalRoute("access");
 
 /** The most a thread tells the main chat at once. */
 export const LINE_MAX = 240;
@@ -33,10 +39,20 @@ export const BotThread = obj({
 	done: bool(),
 	/** The start's own key where the reader asked for it: they may go on with it (`resume`). */
 	mine: union([RequestKey, nul()]),
+	/** The bot's roles it did not get. */
+	missing: arr(Missing),
+	/** It waits, since it has more access than its bot, which it may not give up itself. */
+	held: bool(),
+	/** Rises with each change the plugin made to its access. */
+	changes: int({ min: 0 }),
 });
 export type BotThread = Static<typeof BotThread>;
 
-export const Started = obj({ session: SessionId, title: str() });
+export const Started = obj({
+	session: SessionId,
+	title: str(),
+	missing: described(arr(Missing), "Your roles that you may not pass on: the thread does not have them."),
+});
 export type Started = Static<typeof Started>;
 
 /** Starting threads, for the Pi's owners. */
@@ -51,6 +67,12 @@ export const BotThreads = botsPlugin.remote("bot-threads", {
 		start: method(obj({ session: SessionId, text: ThreadText, request: RequestKey }), Started),
 		/** Goes on with a start of this person's own that was cut off; one still under way is waited for. */
 		resume: method(obj({ request: RequestKey }), Started),
+		/** The roles a thread has outside its bot's project. */
+		access: method(obj({ session: SessionId }), arr(Missing)),
+		/** Takes back a thread's role at `workspace`, or every one, as the caller. */
+		takeBack: method(obj({ session: SessionId, workspace: union([WorkspaceId, nul()]) })),
+		/** Takes from a thread what its bot doesn't have, as the caller. */
+		lower: method(obj({ session: SessionId })),
 	},
 });
 
@@ -69,6 +91,11 @@ export const BotWork = botsPlugin.remote("bot-work", {
 		/** Ends a start that its person stopped the bot in. */
 		cancel: method(obj({ request: RequestKey })),
 		/** A thread's line to the main chat, once for each `request`. */
+		/**
+		 * Whether a thread has no more access than its bot. What is more, its agents give up as far as they may; what
+		 * they may not, a person takes back (`BotThreads.lower`). `whole`: all it reaches, not only where it was given a role.
+		 */
+		check: method(obj({ whole: bool() }), bool()),
 		tell: method(obj({ line: str({ min: 1 }), request: RequestKey })),
 	},
 });
@@ -87,7 +114,9 @@ export const ChatSide = botsPlugin.remote("chat-side", {
 		),
 		/** Whether anything was ever said here. */
 		used: method(obj({}), bool()),
-		/** Settles once this worker knows it is a thread, and so has a thread's tool. */
+		/** The places its agents reach. */
+		places: method(obj({}), arr(Reached)),
+		/** Settles once this worker knows, for good, that it is a thread: it has a thread's tool, and checks its access. */
 		joined: method(obj({})),
 		/** Writes an entry the agent reads with its next message, starting no run; once for each `request`. */
 		write: method(obj({ request: RequestKey, kind: str(), data: unknown(), text: str() })),

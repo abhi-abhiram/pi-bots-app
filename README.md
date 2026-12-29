@@ -21,7 +21,11 @@ A [Pi Roam](https://pi.dev) plugin for bots of your own. A bot is one chat that 
 - **In the sidebar**, below Pinned: the threads that ask for you, which start, work, need you, failed or have an answer you
   haven't read. Five for each bot, then how many more. A bot with none takes no room.
 - **A start that was cut off** goes on by itself: yours while this Pi is open in your browser, the bot's when its chat runs
-  again. It never leaves a second or an empty chat.
+  again. It starts no second thread. Where you stop the bot while it starts one, or the thread or the main chat is
+  archived or deleted meanwhile, the start ends, and its chat goes where nothing was said in it; one that Pi Roam doesn't
+  let go stays, empty.
+- **A bot from before** may have instructions of its own that tell it to use subagents for long work. The tool tells it to
+  start a thread all the same; if it keeps using subagents, tell it to change those instructions.
 - **Memory**: what the bot always knows, its notes and its latest saves. Edit or forget a note, or undo a save.
 
 ## Bots without a project
@@ -45,6 +49,12 @@ There is no button for it. With Pi Roam's own Move, move the chat to its old pla
 nothing said is lost. It stays Private, so whoever read it before can't yet. To open it, first take the bot's own role away
 in Share of its project, then turn Private off in Share of the chat. The bot still counts as having its project: "Give it a
 project" doesn't come back.
+
+## Releases
+
+- Threads that are sessions (#9) and the check of their access (#10) go live together, never the first alone.
+- Where the version that runs can already move topics, update straight to one that can too (#11). In between, a moved topic
+  has no card and no Undo.
 
 ## Develop
 

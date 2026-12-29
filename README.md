@@ -4,12 +4,21 @@ A [Pi Roam](https://pi.dev) plugin for bots of your own. A bot is one chat that 
 
 - **New bot**: in the sidebar until you have one, and always in the command menu. You give it a name, and tell it in its
   chat what you want from it. The chat is an ordinary session, pinned, so it is one row in the sidebar.
-- **New thread**: begins afresh in the same chat. The bot no longer sees what is above, but keeps its memory. Undo it while
-  nothing was said.
-- **Past threads**: lists and searches them. Pick one to go to it, or Continue to have the bot read it again and go on.
+- **Start thread**: beside Send. What you typed becomes a thread that works beside the chat, also while the bot is
+  answering there. It starts with the bot's memory and your text, not with what was said in the chat. It takes text only,
+  no files or mentions.
+- **Threads**: each has a card in the chat with its state and its newest answer, and the sidebar lists a bot's latest six
+  below Pinned, with "Working" or "New". Press one to open it beside the chat (on a phone, in its place) and reply there.
+  The bot reads a thread's answer with your next message in the chat.
+- The bot can start threads too. Those show in the chat as Pi Roam's own subagents do, and their report gets an answer.
 - **Memory**: what the bot always knows, its notes and its latest saves. Edit or forget a note, or undo a save.
 
-Undo and Continue give the bot the words of a thread, at most the last 40,000 characters, not the tools it used.
+A thread is a subagent of the bot's session (`pi.subagents`), so it can be stopped and archived as any subagent. Only a
+session's agents may register one: the plugin's worker does it as them, for an owner who may write to the bot and
+configure it, and only while subagents are switched on there (`threads-worker.ts`). A card written while the bot works
+shows at its next step; the sidebar shows the thread at once.
+
+Chats from before have marks where they were cut into topics ("New thread"). They and all messages stay as they were.
 
 Only the Pi's owners see the bots' memory, and a bot's chat is private.
 

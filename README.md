@@ -22,7 +22,8 @@ A [Pi Roam](https://pi.dev) plugin for bots of your own. A bot is one chat that 
   and files, and the bot's note, and has the same access as any thread. The chat still shows them, but the bot no longer
   has them in mind there. **Undo**, on the card, gives them back; what was said since stays, and the thread keeps its copy.
   At most 40,000 characters move, an image counting for 6,000; what is older stays, and the thread says so. The card comes
-  once the bot has answered. Where the topic can't move, it stays in the chat, which says so.
+  once the bot has answered. Where the topic can't move, it stays in the chat, which says so; a thread that was half made
+  for it is archived.
 - **What comes back**: a thread tells the main chat its result in one short line, which the bot reads with your next message
   and does not answer. Where it says nothing itself, that is the start of its first answer.
 - **In the sidebar**, below Pinned: the threads that ask for you, which start, work, need you, failed or have an answer you
@@ -74,7 +75,8 @@ What the plugin can't hold back:
 A bot from before keeps working as it did until you give it a project. Its threads are subagents of its chat
 (`pi.subagents`): each has a card, opens beside the chat, and is in the panel All threads, with a search. Only a session's
 agents may register one: the plugin's worker does it as them (`threads-worker.ts`). They stay readable and usable after the
-bot has a project; new ones are sessions then.
+bot has a project; new ones are sessions then. Such a bot can't move a topic until it has a project; one that moved before
+stays moved, with its card and Undo.
 
 Chats from before have marks where they were cut into topics ("New thread"). They and all messages stay as they were.
 
@@ -94,8 +96,9 @@ project" doesn't come back.
 ## Releases
 
 - Threads that are sessions (#9) and the check of their access (#10) go live together, never the first alone.
-- Where the version that runs can already move topics, update straight to one that can too (#11). In between, a moved topic
-  has no card and no Undo.
+- Where the version that runs can already move topics (fd95c6e), update straight to this one or a later one, to none in
+  between: there a moved topic has no card and no Undo. Here it keeps both, and a move or an Undo that was under way goes
+  on. `test/update.test.ts` does that update; it needs that commit, which is on the branch `feat/bot-thread-move`.
 
 ## Develop
 

@@ -25,7 +25,15 @@ export const ThreadEntry = botsPlugin.entry<ThreadData>("thread");
 /** In the main chat, what a thread answered: the bot reads it there, the person on the thread's card. */
 export const ThreadResultEntry = botsPlugin.entry<ThreadData>("thread-result");
 
+/** The start of `text`, at most `max` long and never cut inside a character: half an emoji is changed on its way. */
+export const startOf = (text: string, max: number): string => {
+	if (text.length <= max) return text;
+	const whole = new Intl.Segmenter().segment(text).containing(max)?.index ?? 0;
+	// Where one character is longer than that, its first code points.
+	return whole > 0 ? text.slice(0, whole) : text.slice(0, max).replace(/[\uD800-\uDBFF]$/, "");
+};
+
 export const oneLine = (text: string, max: number): string => {
 	const line = text.replace(/\s+/g, " ").trim();
-	return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
+	return line.length > max ? `${startOf(line, max - 1).trimEnd()}…` : line;
 };

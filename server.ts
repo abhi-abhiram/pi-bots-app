@@ -1,11 +1,9 @@
 // The bots plugin on the server: the bots and their memory for the Pi's owners, and which project each bot's chats are in.
-import { arr, defineFacet, method, obj, str, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { defineFacet, method, obj, str, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { admitOwner, serveSelections } from "@earendil-works/pi-roam/v1/server";
-import { Bots, Chats } from "./contract.ts";
+import { Bots, Chats, Projects } from "./contract.ts";
 import { forgetNote, listBots, readMemory, undoSave, writeNote } from "./folder.ts";
 import { botsPlugin } from "./plugin.ts";
-
-const Projects = arr(obj({ bot: str(), project: str<WorkspaceId>() }));
 
 const Stored = botsPlugin.document("projects", {
 	version: 1,
@@ -45,13 +43,8 @@ export default defineFacet((host) => {
 				return null;
 			};
 			return {
-				list: async () => {
-					const projects = new Map(store.projects.value.map(({ bot, project }) => [bot, project]));
-					return (await listBots()).map((bot) => {
-						const project = projects.get(bot.id);
-						return project === undefined ? bot : { ...bot, project };
-					});
-				},
+				projects: store.projects,
+				list: () => listBots(),
 				setProject: (args, ctx) => store.setProject(args, ctx),
 				memory: ({ bot }) => readMemory(bot),
 				write: ({ bot, note, was, text }) => done(writeNote(bot, note, was, text)),

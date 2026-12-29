@@ -3,5 +3,5 @@
 	"name": "abhi.bots",
 	"version": "0.1.0",
 	"title": "Bots",
-	"description": "Your bots in one app: start a chat with one, go back to past chats, and read, edit or undo what each remembers."
+	"description": "Your bots in the sidebar: start a chat with one, go back to its latest, and read, edit or undo what it remembers."
 }

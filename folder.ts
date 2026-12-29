@@ -30,7 +30,7 @@ const textOf = async (path: string): Promise<string | undefined> => {
 const gone = () => invalid("args", "bots: no such bot or note", { message: messages.message("gone") });
 
 /** Every folder with instructions and a memory is a bot: "# Pi, the personal bot" names and describes it. Pi is first. */
-export async function listBots(): Promise<Omit<Bot, "project">[]> {
+export async function listBots(): Promise<Bot[]> {
 	const entries = await readdir(botsFolder(), { withFileTypes: true }).catch(() => []);
 	const ids = entries.filter((entry) => entry.isDirectory() && /^[a-z0-9][a-z0-9-]{0,39}$/.test(entry.name));
 	const found = await Promise.all(

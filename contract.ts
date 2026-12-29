@@ -1,19 +1,23 @@
 // The bots: folders of the bots' repository, each with a project its chats are in. Owners only, as a bot's memory is
 // about its person.
-import { arr, bool, method, obj, opt, Server, type Static, str, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { arr, bool, method, obj, Server, type Static, str, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { botsPlugin } from "./plugin.ts";
 
-export const BotsApp = botsPlugin.view("app");
+/** A bot's panel over whatever page shows: its setup and its memory. */
+export const BotPanelRoute = botsPlugin.modalRoute("bot");
 
 const BotId = str({ pattern: "^[a-z0-9][a-z0-9-]{0,39}$" });
 /** A note's path in the memory folder. */
 const NoteName = str({ pattern: "^(archive/)?[A-Za-z0-9][A-Za-z0-9_-]*\\.md$", max: 120 });
 const Project = str<WorkspaceId>({ min: 1, max: 100 });
 
-/** `folder`: its memory, where its chats work; `project`: where they are, once set up. */
-export const Bot = obj({ id: BotId, name: str(), about: str(), folder: str(), project: opt(Project) });
+/** `folder`: its memory, where its chats work. */
+export const Bot = obj({ id: BotId, name: str(), about: str(), folder: str() });
 export type Bot = Static<typeof Bot>;
+
+/** The project each bot that is set up has its chats in. */
+export const Projects = arr(obj({ bot: BotId, project: Project }));
 
 /** `text` is the whole file; `about` is its line in the index. */
 export const Note = obj({ name: str(), about: str(), text: str(), archived: bool() });
@@ -34,7 +38,7 @@ export const Bots = botsPlugin.remote("bots", {
 	params: {},
 	hostAddress: () => Server(),
 	admission: obj({}),
-	state: {},
+	state: { projects: Projects },
 	methods: {
 		list: method(obj({}), arr(Bot)),
 		setProject: method(obj({ bot: BotId, project: Project })),

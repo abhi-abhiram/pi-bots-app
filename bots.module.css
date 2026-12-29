@@ -1,101 +1,115 @@
-/* The Bots app: a list at the start and what it opens beside it; on a phone one of the two at a time. */
-.app {
-	display: grid;
-	grid-template-columns: 232px minmax(0, 1fr);
-	block-size: 100%;
-	min-block-size: 0;
-}
-
-.nav {
+/* The bots in the sidebar, on its rows' measures (coding's rail.module.css), and a bot's panel. */
+.groupLabel {
 	display: flex;
-	flex-direction: column;
-	gap: var(--semantic-dimension-space-gap-xx-small);
-	padding: var(--semantic-dimension-space-padding-medium) var(--semantic-dimension-space-padding-small);
-	border-inline-end: 1px solid var(--semantic-color-border-secondary);
-	overflow-y: auto;
-}
-
-.label {
-	padding: var(--semantic-dimension-space-padding-medium) var(--semantic-dimension-space-padding-small)
-		var(--semantic-dimension-space-padding-x-small);
+	align-items: center;
+	min-block-size: var(--semantic-dimension-size-medium);
+	padding-inline: var(--rail-row-start, 0) var(--rail-row-end, 0);
 	color: var(--semantic-color-text-secondary);
 }
 
-.item {
+.line {
+	position: relative;
 	display: flex;
 	align-items: center;
-	gap: var(--semantic-dimension-space-gap-small);
-	inline-size: 100%;
-	min-block-size: 36px;
-	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
-	border: 0;
-	border-radius: 6px;
-	background: none;
-	color: var(--semantic-color-text-primary);
-	font: inherit;
-	text-align: start;
-	text-decoration: none;
-	cursor: pointer;
+	gap: var(--semantic-dimension-space-control-gap-large);
+	min-block-size: var(--semantic-dimension-size-medium);
+	padding-inline: var(--rail-row-start, 0) var(--rail-row-end, 0);
+	border-radius: var(--semantic-dimension-radius-small);
 }
 
-.item:hover {
+.line:hover {
 	background: var(--semantic-color-background-fill-ghost-neutral-hover);
 }
 
-.item[aria-current="page"] {
+.line[data-here] {
 	background: var(--semantic-color-background-fill-ghost-neutral-active);
 }
 
-.item:focus-visible {
-	outline: 2px solid var(--semantic-color-focus-ring);
+.line:has(> .link:focus-visible) {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
 }
 
-.name {
+.link {
 	flex: 1;
 	min-inline-size: 0;
 	overflow: hidden;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	text-decoration: none;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+	outline: none;
+}
+
+/* The whole line opens the bot, under its memory button. */
+.link::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+}
+
+.memory {
+	position: relative;
+	z-index: 1;
+	display: flex;
+	padding: var(--semantic-dimension-space-padding-x-small);
+	color: var(--semantic-color-icon-secondary);
+}
+
+.memory:hover {
+	color: var(--semantic-color-icon-primary);
+}
+
+/* One level in, as the sidebar's own rows below a place. */
+.chats {
+	--rail-depth: 1;
 }
 
 .face {
 	flex: none;
-	inline-size: 22px;
-	block-size: 22px;
+	inline-size: var(--semantic-dimension-size-icon);
+	block-size: var(--semantic-dimension-size-icon);
 	color: var(--bot);
 }
 
-.main {
+.modal {
 	display: flex;
 	flex-direction: column;
-	min-inline-size: 0;
-	min-block-size: 0;
+	inline-size: min(720px, calc(100vw - 48px));
+	block-size: min(760px, calc(100dvh - 48px));
+	padding: 0;
 }
 
-.fill {
+.sheet {
+	display: flex;
+	flex-direction: column;
+	block-size: calc(100dvh - 32px);
+	padding: 0;
+}
+
+.head {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-medium);
+	padding: var(--semantic-dimension-space-padding-large);
+	border-block-end: 1px solid var(--semantic-color-border-secondary);
+}
+
+.head .face {
+	inline-size: 40px;
+	block-size: 40px;
+}
+
+.grow {
+	flex: 1;
+	min-inline-size: 0;
+}
+
+.body {
 	flex: 1;
 	min-block-size: 0;
-	overflow-y: auto;
-}
-
-.back {
-	display: none;
-}
-
-.pick {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: var(--semantic-dimension-space-gap-small);
-	padding: var(--semantic-dimension-space-padding-medium);
-}
-
-.page {
-	box-sizing: border-box;
-	inline-size: 100%;
-	max-inline-size: 720px;
-	margin-inline: auto;
 	padding: var(--semantic-dimension-space-padding-large);
+	overflow-y: auto;
 }
 
 .row {
@@ -136,30 +150,7 @@
 }
 
 @media (width < 48rem) {
-	.app {
-		grid-template-columns: minmax(0, 1fr);
-	}
-
-	.nav {
-		border: 0;
-	}
-
-	.item {
-		min-block-size: 44px;
-	}
-
-	/* The list is the whole screen here: nothing beside it to mark. */
-	.app[data-at="list"] .item[aria-current="page"] {
-		background: none;
-	}
-
-	.app[data-at="list"] .main,
-	.app[data-at="main"] .nav {
-		display: none;
-	}
-
-	.back {
-		display: block;
-		padding: var(--semantic-dimension-space-padding-x-small);
+	.line {
+		min-block-size: var(--semantic-dimension-size-large);
 	}
 }

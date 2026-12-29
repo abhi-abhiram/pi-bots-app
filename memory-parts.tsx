@@ -1,15 +1,14 @@
-// A bot's memory: what it starts every chat with, its notes, and its latest saves, each to change or take back.
+// A bot's memory in its panel: what it starts every chat with, its notes, and its latest saves, each to change or take
+// back.
 import { Button, Heading, Stack, Text, TextArea } from "@earendil-works/elanor-react";
 import { ErrorLine, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import styles from "./bots.module.css";
-import type { BotsHeld } from "./bots-app.tsx";
+import type { BotsHeld } from "./bots-data.ts";
 import { type Bot, INDEX, type Memory, type Note } from "./contract.ts";
 import { messages } from "./messages.ts";
 
-type Props = { readonly bot: Bot; readonly held: BotsHeld; readonly onChat: () => void };
-
-export function MemoryPage({ bot, held, onChat }: Props) {
+export function MemoryParts({ bot, held }: { readonly bot: Bot; readonly held: BotsHeld }) {
 	const { t, locale } = useMessages(messages);
 	const { run, pending, error } = useAction(held);
 	const [memory, setMemory] = useState<Memory>();
@@ -39,18 +38,7 @@ export function MemoryPage({ bot, held, onChat }: Props) {
 	const notes = memory.notes.filter(({ archived }) => !archived);
 	const archived = memory.notes.filter((note) => note.archived);
 	return (
-		<Stack gap="large" align="stretch" className={styles.page}>
-			<div className={styles.row}>
-				<Stack gap="xxSmall">
-					<Heading level={1} size={2}>
-						{t("memoryOf", bot.name)}
-					</Heading>
-					{bot.about !== "" && <Text className={`${styles.quiet} ${styles.about}`}>{bot.about}</Text>}
-				</Stack>
-				<Button hierarchy="primary" onClick={onChat}>
-					{t("newChat")}
-				</Button>
-			</div>
+		<>
 			<ErrorLine text={error} />
 			<Part title={t("always")} why={t("alwaysWhy")}>
 				<Editable
@@ -85,7 +73,7 @@ export function MemoryPage({ bot, held, onChat }: Props) {
 					</div>
 				))}
 			</Part>
-		</Stack>
+		</>
 	);
 }
 
@@ -176,7 +164,16 @@ function Editable({ name, text, shown = text, pending, onWrite, children }: Edit
 		);
 	return (
 		<Stack gap="small" align="stretch">
-			<TextArea className={styles.field} aria-label={t("editNote", name)} value={draft} onValueChange={setDraft} />
+			<TextArea
+				className={styles.field}
+				aria-label={t("editNote", name)}
+				value={draft}
+				onValueChange={setDraft}
+				onKeyDown={(event) => {
+					// Escape would close the panel and lose what was typed.
+					if (event.key === "Escape") event.stopPropagation();
+				}}
+			/>
 			<Stack direction="row" gap="small">
 				<Button hierarchy="primary" pending={pending} onClick={() => save(draft)}>
 					{t("save")}

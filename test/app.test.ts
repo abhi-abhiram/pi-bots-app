@@ -1,4 +1,4 @@
-// The Bots app in a real browser: a bot set up and chatted with, and its memory edited, forgotten and brought back. Set
+// The bots in the coding app in a real browser: a bot set up and chatted with, and its memory edited, forgotten and brought back. Set
 // `SHOTS` to a folder to keep screenshots.
 import assert from "node:assert/strict";
 import { cp, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
@@ -61,38 +61,36 @@ it("sets a bot up, chats with it, and changes what it remembers", async () => {
 			button.click();
 		})()`);
 	try {
-		await page.open("/?app=abhi.bots.app");
-		await shows("Set up Pi");
+		await page.open("/?app=pi.coding.app");
+		await shows("Bots");
+		await press("Pi");
+		await shows("Set up your bots");
 		await shot("set-up");
 		const workspace = await browser.evaluate<WorkspaceId>(`document.querySelector("select").value`);
 		const by = await owner(page.server, context);
 		await testModelProvider(page.server, { workspace, by, script: ["Hello from the bot."] }, context);
 		await press("Set up");
+		// The panel closed on Pi's project, a new chat as Pi Roam draws any, once every bot had its own.
+		await browser.wait(`document.querySelector("[role=dialog]") === null`);
 		await browser.wait(`document.querySelector("[contenteditable=true], textarea") !== null`);
 		await shot("new-chat");
 		await browser.evaluate(`document.querySelector("[contenteditable=true], textarea").focus()`);
 		await browser.call("Input.insertText", { text: "What should I do today?" });
-		await browser.call("Input.dispatchKeyEvent", {
-			type: "keyDown",
-			key: "Enter",
-			code: "Enter",
-			windowsVirtualKeyCode: 13,
-			text: "\r",
-		});
+		const enter = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" };
+		await browser.call("Input.dispatchKeyEvent", { type: "keyDown", ...enter });
 		await shows("Hello from the bot.");
-		const inList = `[...document.querySelectorAll("nav button")].some((e) => e.innerText.includes("What should I do today"))`;
-		await browser.wait(inList);
-		assert.match(await browser.evaluate<string>("location.href"), /~chat\//);
+		const listed = `[...document.querySelectorAll("nav a")].some((e) => e.innerText.includes("What should I do today"))`;
+		await browser.wait(listed);
 		await shot("chat");
 
-		await press("Pi");
-		await shows("Pi's memory");
+		await press("Pi's memory");
 		await shows("Runs moved to Sunday");
+		assert.equal(await browser.evaluate(listed), true, "the sidebar stays");
 		await shot("memory");
 		await browser.evaluate(`document.querySelectorAll("details").forEach((each) => { each.open = true; })`);
 		await press("Edit tea");
 		await browser.evaluate(
-			`(() => { const field = document.querySelector("textarea"); field.focus(); field.select(); })()`,
+			`(() => { const field = document.querySelector("[role=dialog] textarea"); field.focus(); field.select(); })()`,
 		);
 		await browser.call("Input.insertText", { text: "Black tea.\n" });
 		await press("Save");
@@ -104,10 +102,19 @@ it("sets a bot up, chats with it, and changes what it remembers", async () => {
 
 		await browser.size({ width: 390, height: 844, phone: true });
 		assert.equal(await browser.evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+		await browser.wait(`(() => {
+			const note = [...document.querySelectorAll("[role=dialog] summary")].find((e) => e.innerText.startsWith("running"));
+			return note !== undefined && note.getBoundingClientRect().top < innerHeight && note.checkVisibility();
+		})()`);
+		await new Promise((settled) => setTimeout(settled, 600));
 		await shot("memory-phone");
-		await press("‹ Bots");
-		await shows("Your bots");
-		await shot("list-phone");
+		await press("Close");
+		await press("Projects and sessions");
+		await browser.wait(
+			`[...document.querySelectorAll("a")].some((e) => e.innerText === "Work" && e.checkVisibility())`,
+		);
+		await new Promise((settled) => setTimeout(settled, 600));
+		await shot("sidebar-phone");
 	} finally {
 		await page.close(context);
 		await rm(copy, { recursive: true, force: true });

@@ -54,12 +54,12 @@ import {
 	Held,
 	LINE_MAX,
 	type Started,
+	THREAD_INTRO,
 	ThreadAskEntry,
 	ThreadCardEntry,
 	ThreadLineEntry,
 } from "./sessions-contract.ts";
-import { quoted } from "./thread-talk.ts";
-import { type FromChat, oneLine } from "./threads-contract.ts";
+import { type FromChat, FromChatEntry, oneLine, quoted } from "./threads-contract.ts";
 
 type Asker = Ctx<PiRoamPrincipal>;
 
@@ -76,6 +76,8 @@ const Row = obj({
 	/** Who started it: a person, `name` theirs then, or `null` for the bot. */
 	person: union([PersonId, nul()]),
 	name: str(),
+	/** Whether a topic moves with it: the bot's chat, which has the messages, goes on with such a start. */
+	moves: bool(),
 	at: int({ min: 0 }),
 	session: union([SessionId, nul()]),
 	done: bool(),
@@ -111,15 +113,12 @@ export const ThreadStore = botsPlugin.local("thread-store", {
 	},
 });
 
-/** How a thread is told what it is, before its first message. */
-const THREAD = `You work in a thread: a chat of its own beside your main chat, with the same memory. The person reads and answers you here; the main chat does not see it. When there is a result the main chat should know, tell it in one short line with abhi__bots__thread__tell.`;
-
 function askText(text: string, from: FromChat | null): string {
 	const background =
 		from === null
 			? ""
 			: `\n\nBackground: the last messages of the main chat, from before this thread was started. They are not your task; use them only to understand it.\n\n<background>\n${quoted(from.messages)}\n</background>`;
-	return `${THREAD}${background}\n\n${text}`;
+	return `${THREAD_INTRO}${background}\n\n${text}`;
 }
 
 const gone = () => invalid("args", "bots: no such start", { message: messages.message("gone") });
@@ -138,6 +137,8 @@ function inTurn<T>(thread: SessionId, act: () => Promise<T>): Promise<T> {
 	turns.set(thread, done);
 	return mine;
 }
+type Moved = { readonly parts: readonly unknown[]; readonly from: unknown; readonly task: string | undefined };
+const textPart = (text: string) => [{ type: "text", text }];
 
 /** The starts under way on this server, by request: asked for again meanwhile, one is waited for. */
 const underWay = new Map<string, Promise<Started>>();
@@ -243,13 +244,17 @@ function threads(self: Self<PiRoamPrincipal>) {
 	};
 
 	/** Goes through a start's steps, those left of it, as the caller. */
-	const goOn = async (row: Row, again: boolean, ctx: Asker): Promise<Started> => {
+	const goOn = async (row: Row, again: boolean, moved: Moved | undefined, ctx: Asker): Promise<Started> => {
 		const { bot, chat, request, title, person } = row;
 		const over = again ? await ended(row, ctx) : undefined;
 		if (over !== undefined) return over;
 		const project = homes.value.find((home) => home.bot === bot)?.project;
 		if (project === undefined) throw invalid("args", "bots: this bot has no project of its own");
-		const begun = await chatSide(chat, (side, root) => side.begin({ text: row.text }, root), ctx);
+		const begun = await chatSide(
+			chat,
+			(side, root) => side.begin({ text: moved?.task ?? (row.text || "-") }, root),
+			ctx,
+		);
 		let session = row.session ?? (again ? ((await leftBehind(project, title, ctx)) ?? null) : null);
 		if (session === null) {
 			const maker = withTicks(await ctx.get(Workspace, { workspace: project }), "make");
@@ -274,32 +279,41 @@ function threads(self: Self<PiRoamPrincipal>) {
 			return copied.missing;
 		});
 		// As this plugin's worker made it.
-		const from = begun.from as FromChat | null;
+		const from = moved === undefined ? (begun.from as FromChat | null) : null;
+		if (moved !== undefined) {
+			const topic = { kind: FromChatEntry.kind, data: moved.from, parts: [...moved.parts] };
+			await chatSide(thread, (side, root) => side.write({ request: `topic:${request}`, ...topic }, root), ctx);
+		}
 		// The bot asks from its main chat, and the thread hears it from there.
 		const author: InputAuthor =
 			person === null
 				? { kind: "agent", session: chat, name: "Main chat" }
 				: { kind: "person", person, name: row.name };
-		await asServer(
-			async (root) =>
-				(await root.get(SessionControl, { session: thread })).send(
-					{
-						text: askText(begun.text, from),
-						author,
-						entry: { kind: ThreadAskEntry.kind, data: { text: begun.text, from } },
-						requestId: request,
-					},
-					root,
-				),
-			ctx,
-		);
+		const text = moved === undefined ? askText(begun.text, from) : begun.text;
+		if (moved === undefined || moved.task !== undefined)
+			await asServer(
+				async (root) =>
+					(await root.get(SessionControl, { session: thread })).send(
+						{
+							text,
+							author,
+							entry: { kind: ThreadAskEntry.kind, data: { text: begun.text, from } },
+							requestId: request,
+						},
+						root,
+					),
+				ctx,
+			);
 		const card = {
 			request: `card:${request}`,
 			kind: ThreadCardEntry.kind,
 			data: { session: thread, title },
-			text: `${person === null ? "You" : "The person"} started the thread “${title}”, a chat of its own. Don't do its work here, and don't answer this.`,
+			parts: textPart(
+				`${person === null ? "You" : "The person"} started the thread “${title}”, a chat of its own. Don't do its work here, and don't answer this.`,
+			),
 		};
-		await chatSide(chat, (side, root) => side.write(card, root), ctx);
+		// A topic's card is what takes it out of the main chat, which is written there.
+		if (moved === undefined) await chatSide(chat, (side, root) => side.write(card, root), ctx);
 		await store.change({ request, session: thread, done: true }, ctx);
 		return { session: thread, title, missing: [...missing] };
 	};
@@ -308,14 +322,14 @@ function threads(self: Self<PiRoamPrincipal>) {
 		row.done && row.session !== null ? { session: row.session, title: row.title, missing: row.missing } : undefined;
 
 	/** Goes on with the start `request` as it is stored now, once at a time. */
-	const run = (request: string, again: boolean, ctx: Asker): Promise<Started> => {
+	const run = (request: string, again: boolean, ctx: Asker, moved?: Moved): Promise<Started> => {
 		const now = underWay.get(request);
 		if (now !== undefined) return now;
 		const row = store.threads.value.find((each) => each.request === request);
 		if (row === undefined) return Promise.reject(gone());
 		const known = started(row);
 		if (known !== undefined) return Promise.resolve(known);
-		const mine = goOn(row, again, ctx)
+		const mine = goOn(row, again, moved, ctx)
 			.catch(async (error: unknown) => {
 				// Refused before there was a session: nothing to go on with. Anything later, or a stop, goes on.
 				const left = store.threads.value.find((each) => each.request === request);
@@ -330,10 +344,11 @@ function threads(self: Self<PiRoamPrincipal>) {
 	const start = async (
 		asked: Pick<Row, "bot" | "chat" | "request" | "title" | "text" | "person" | "name">,
 		ctx: Asker,
+		moved?: Moved,
 	) => {
 		const known = store.threads.value.find(({ request }) => request === asked.request);
-		if (known === undefined) await store.add({ ...asked, ...NEW, at: Date.now() }, ctx);
-		return run(asked.request, known !== undefined, ctx);
+		if (known === undefined) await store.add({ ...asked, ...NEW, moves: moved !== undefined, at: Date.now() }, ctx);
+		return run(asked.request, known !== undefined, ctx, moved);
 	};
 	/** Ends the start `request`, which its person stopped; one whose thread was asked already goes on. */
 	const cancel = async (request: string, ctx: Asker): Promise<void> => {
@@ -403,13 +418,16 @@ export function serveThreadSessions(
 	host.serve(
 		BotThreads,
 		(_params, principal, _admitted, self) => {
-			const { store, isLive, reads, partiesOf, run, start } = threads(self);
+			const { store, isLive, reads, partiesOf, chatSide, run, start } = threads(self);
 			const bots = botsOf(self);
 			const threadOf = (session: SessionId) => {
 				const row = store.threads.value.find((each) => each.session === session);
 				const parties = row === undefined ? undefined : partiesOf(row, bots.value);
 				if (row === undefined || parties === undefined) throw forbidden("bots: that is no bot's thread");
 				return { row, parties };
+			};
+			const chatOnly = (session: SessionId) => {
+				if (!bots.value.some((each) => each.session === session)) throw forbidden("bots: that is no bot's chat");
 			};
 			const mayNot = () => forbidden("bots: no Share there", { message: messages.message("notTaken") });
 			/** A person's own starts, apart from any other's. */
@@ -445,6 +463,14 @@ export function serveThreadSessions(
 					const row = store.threads.value.find((each) => each.request === `${own}${request}`);
 					if (own === undefined || row === undefined) throw gone();
 					return run(row.request, true, ctx);
+				},
+				undoMove: async ({ session, entry }, ctx) => {
+					chatOnly(session);
+					return chatSide(session, (side, root) => side.undoMove({ entry }, root), ctx);
+				},
+				moveUndone: async ({ session, entry }, ctx) => {
+					chatOnly(session);
+					return chatSide(session, (side, root) => side.moveUndone({ entry }, root), ctx);
 				},
 				access: async ({ session }, ctx) => {
 					const { parties } = threadOf(session);
@@ -511,9 +537,23 @@ export function serveThreadSessions(
 						},
 						ctx,
 					),
+				startMoved: ({ title, request, parts, from, task }, ctx) =>
+					start(
+						{
+							bot: thisBot(),
+							chat: session,
+							request: `${session}:${request}`,
+							title,
+							text: "",
+							person: null,
+							name: "",
+						},
+						ctx,
+						{ parts, from, task },
+					),
 				resume: async (_args, ctx) => {
 					for (const row of store.threads.value)
-						if (row.chat === session && row.person === null && !row.done)
+						if (row.chat === session && row.person === null && !row.done && !row.moves)
 							// One that can't go on now holds up no other: it is tried again when this chat's worker next starts.
 							await run(row.request, true, ctx).catch((error: unknown) => {
 								if (ctx.abortSignal?.aborted) throw error;
@@ -562,7 +602,7 @@ export function serveThreadSessions(
 						request: `tell:${session}:${request}`,
 						kind: ThreadLineEntry.kind,
 						data: { session, title, line: said },
-						text: `Thread “${title}”: ${said} (For your information; don't answer this.)`,
+						parts: textPart(`Thread “${title}”: ${said} (For your information; don't answer this.)`),
 					};
 					await chatSide(chat, (side, root) => side.write(entry, root), ctx);
 					return null;

@@ -18,6 +18,7 @@ import {
 	described,
 	type EpochMs,
 	type FacetHost,
+	forbidden,
 	invalid,
 	obj,
 	PI_WORKSPACE,
@@ -25,20 +26,27 @@ import {
 	type Reference,
 	type RegistryValue,
 	RolePlaces,
+	type SessionId,
 	str,
 	until,
 } from "@earendil-works/pi-roam/v1";
 import { conversationId } from "@earendil-works/pi-roam/v1/harness";
 import {
 	AssistantEntry,
+	type ConversationId,
 	defineDoc,
 	defineDocFamily,
 	defineExtension,
 	defineTask,
+	type EntryId,
+	type EntryRecord,
 	GenerationTask,
 	hook,
 	hookTask,
+	LiveDoc,
+	type TaskId,
 	ToolTask,
+	type Tx,
 	WorkerRuntime,
 } from "@earendil-works/pi-roam/v1/worker";
 import {
@@ -51,13 +59,26 @@ import {
 	SessionSettings,
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import { Expansion } from "@earendil-works/pi-roam/v1/worker/mentions";
+import { messages } from "./messages.ts";
 import { botsPlugin } from "./plugin.ts";
-import { BotWork, ChatSide, LINE_MAX, Started } from "./sessions-contract.ts";
-import { lastSaid } from "./thread-talk.ts";
+import {
+	BotWork,
+	ChatSide,
+	LINE_MAX,
+	Started,
+	THREAD_INTRO,
+	THREADS_NAMESPACE,
+	ThreadMovedEntry,
+} from "./sessions-contract.ts";
+import { backEntry, inReach, isQuiet, movedEntry, moveTool, QUIET_MS, stayedEntry } from "./thread-move.ts";
+import { lastSaid, planMove, quotedWhole } from "./thread-talk.ts";
 import { type FromChat, oneLine, ThreadText } from "./threads-contract.ts";
 
 /** How long filling in a prompt template may take. */
 const EXPAND_MS = 10_000;
+/** How often a move is tried, each time after a longer rest: two minutes in all. */
+const MOVE_TRIES = 15;
+const MOVE_RETRY_MS = 1_000;
 /** How long to wait before the server is asked again. */
 const RETRY_MS = 5_000;
 
@@ -164,10 +185,198 @@ const telling = (sources: Sources) =>
 			runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
 	});
 
-export const THREADS_NAMESPACE = {
-	name: "abhi__bots__threads",
-	description: "Threads beside this chat, for longer work.",
+type MoveInput = {
+	title: string;
+	request: string;
+	parts: ReturnType<typeof quotedWhole>;
+	from: FromChat;
+	task?: string;
+	/** What it was given, what leaves the chat, and of that what a line takes the place of. */
+	given: EntryId[];
+	drop: EntryId[];
+	stub: EntryId[];
+	count: number;
 };
+type MovePhase =
+	| { phase: "thread"; tries: number }
+	| { phase: "land"; session: SessionId; title: string }
+	| { phase: "stay"; why: string };
+
+const MOVING = botsPlugin.id("thread-session-move");
+
+/**
+ * Moves a topic: first the thread is there with the messages, then they leave this chat's context. Two sessions share no
+ * commit, so a stop in between leaves the messages in both, never in neither, and the task then goes on by itself. Where the
+ * thread can't be made, they stay, and the chat is told.
+ */
+const moving = (sources: Sources) =>
+	defineTask<MoveInput, MovePhase, null>({
+		name: MOVING,
+		version: 1,
+		initial: () => ({ phase: "thread", tries: 0 }),
+		phases: {
+			thread: async ({ input, state: { checkpoint } }, runtime, context) => {
+				const { title, request, parts, from, task } = input;
+				const topic = { title, request, parts, from, ...(task === undefined ? {} : { task }) };
+				const made = await asked(sources, (work, root) => work.startMoved(topic, root), context).catch(
+					(error: unknown) => {
+						if (context.abortSignal?.aborted) throw error;
+						return error instanceof Error ? error.message : String(error);
+					},
+				);
+				await runtime.commit(() => {
+					if (typeof made !== "string")
+						return { status: "running", checkpoint: { phase: "land", session: made.session, title: made.title } };
+					const tries = checkpoint.tries + 1;
+					// What this plugin refuses stays refused; anything else may pass.
+					if (tries >= MOVE_TRIES || made.startsWith("bots: "))
+						return { status: "running", checkpoint: { phase: "stay", why: made } };
+					return {
+						status: "sleeping",
+						checkpoint: { phase: "thread", tries },
+						until: runtime.now() + tries * MOVE_RETRY_MS,
+					};
+				}, context);
+			},
+			land: async ({ input, state: { checkpoint } }, runtime, context) => {
+				const chat = (await runtime.conversation(runtime.conversationId, context))!;
+				await chat.waitForIdle(context);
+				await runtime.commit(async (tx) => {
+					if (!(await isQuiet(tx, chat.id)))
+						return { status: "sleeping", checkpoint, until: runtime.now() + QUIET_MS };
+					// What a summary has replaced since the bot picked it is out already, and not ours to bring back.
+					const near = await inReach(tx, chat.id, input.drop);
+					const { session, title } = checkpoint;
+					const moved = { session, title, count: input.count, copied: input.from.messages.length };
+					await chat.admit(tx, movedEntry(moved, near, input.stub, runtime.now()));
+					return { status: "terminal", outcome: { status: "completed", result: null } };
+				}, context);
+			},
+			stay: async ({ input, state: { checkpoint } }, runtime, context) => {
+				const chat = (await runtime.conversation(runtime.conversationId, context))!;
+				await runtime.commit(async (tx) => {
+					await chat.admit(tx, stayedEntry(input.title, checkpoint.why, runtime.now()));
+					return { status: "terminal", outcome: { status: "completed", result: null } };
+				}, context);
+			},
+		},
+		abort: (_task, runtime, context) =>
+			runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
+	});
+
+/** The undo of a move, by the entry that took its messages out. */
+const BackDoc = defineDocFamily<{ task: TaskId | null; undone: boolean }, null>({
+	kind: botsPlugin.id("thread-session-undo"),
+	version: 1,
+	scope: "session",
+	family: true,
+	initial: () => ({ task: null, undone: false }),
+	checkpointWhen: () => true,
+});
+
+/** Brings a topic back to this chat. The thread, another session, keeps its copy. */
+const Back = defineTask<{ mark: EntryId }, { phase: "land" }, null>({
+	name: botsPlugin.id("thread-session-back"),
+	version: 1,
+	initial: () => ({ phase: "land" }),
+	phases: {
+		land: async ({ input: { mark } }, runtime, context) => {
+			const chat = (await runtime.conversation(runtime.conversationId, context))!;
+			await chat.waitForIdle(context);
+			await runtime.commit(async (tx) => {
+				if (!(await isQuiet(tx, chat.id)))
+					return { status: "sleeping", checkpoint: { phase: "land" }, until: runtime.now() + QUIET_MS };
+				const entry = await tx.entry(mark);
+				if (ThreadMovedEntry.is(entry)) {
+					const drop = (entry.edits ?? []).map(({ target }) => target);
+					const back = await backEntry(tx, chat.id, entry.data, drop, mark, runtime.now());
+					(await tx.doc(BackDoc, String(mark), null)).undone = true;
+					await chat.admit(tx, back);
+				}
+				return { status: "terminal", outcome: { status: "completed", result: null } };
+			}, context);
+		},
+	},
+	abort: (_task, runtime, context) =>
+		runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
+});
+
+/** Whether an undo came back, or is about to; one that ended without that can be asked again. */
+async function isBack(tx: Tx, mark: number): Promise<boolean> {
+	const { task, undone } = await tx.doc(BackDoc, String(mark), null);
+	return undone || (task !== null && ((await tx.task(task))?.state.status ?? "terminal") !== "terminal");
+}
+
+/** Those of `ids` that a move still to land gives to its thread. */
+async function leavingAlready(tx: Tx, ids: readonly EntryId[]): Promise<EntryId[]> {
+	const leaving = new Set<EntryId>();
+	for (const status of ["pending", "running", "waiting", "sleeping", "completing"] as const) {
+		let cursor: Parameters<Tx["scanTasks"]>[2];
+		do {
+			const page = await tx.scanTasks({ kind: MOVING, status }, 50, cursor);
+			// Its own input, as `moving` declares it.
+			for (const { input } of page.items) for (const id of (input as Pick<MoveInput, "drop">).drop) leaving.add(id);
+			cursor = page.next;
+		} while (cursor !== undefined);
+	}
+	return ids.filter((id) => leaving.has(id));
+}
+
+/** The entries of `chat` a topic may be picked from, the oldest first: those before the answer under way. */
+async function pickable({ durable }: OpenHarness, chat: ConversationId, from: number, context: Context) {
+	const first = (await durable.snapshot(LiveDoc, chat, context))?.run?.first;
+	const conversation = (await durable.conversation(chat, context))!;
+	const entries: EntryRecord[] = [];
+	let cursor: Parameters<typeof conversation.entries>[2];
+	do {
+		const query = { order: "ascending", minEntryId: Math.max(1, from) as EntryId } as const;
+		const page = await conversation.entries(query, 200, cursor, context);
+		entries.push(...page.items);
+		cursor = page.next;
+	} while (cursor !== undefined);
+	return first === undefined ? entries : entries.filter(({ id }) => id < first);
+}
+
+const topicTool = (sources: Sources, Moving: ReturnType<typeof moving>) =>
+	moveTool(async ({ title: typed, messages: picked, shared, note, task }, api, context) => {
+		const { open, chat } = await chatOf(sources, context);
+		if (api.conversationId !== chat.id) throw forbidden("bots: only the main chat's topics move");
+		const view = await chat.context(context);
+		// A turn is read whole: from the start of the context, or further back where a message was picked there.
+		const from = Math.min(...picked, ...shared, view.head?.head ?? 1);
+		const plan = planMove(await pickable(open, chat.id, from, context), view, { move: picked, share: shared });
+		if (typeof plan === "string") throw invalid("args", `bots: ${plan}`);
+		const messages = plan.given.map(({ who, name, at, text }) => ({
+			who,
+			...(name === undefined ? {} : { name }),
+			at,
+			text,
+		}));
+		const title = oneLine(typed, 60);
+		const given = plan.given.map(({ entry }) => entry);
+		const left = plan.leftOut === 0 ? "" : ` (${plan.leftOut} older messages did not fit and stayed there.)`;
+		const before = `${THREAD_INTRO}\n\nThe person moved this topic here from the main chat. What was said about it there, word for word:${left}\n\n<messages>\n`;
+		const after = `</messages>\n\nYour note on it:\n${note}\n\nGo on from here when the person writes or you are given something to do; don't answer this.`;
+		const input = {
+			title,
+			request: `move:${api.taskId}`,
+			parts: quotedWhole(before, plan.given, after),
+			from: { moved: true, messages, leftOut: plan.leftOut, note },
+			...(task === undefined ? {} : { task }),
+			given,
+			drop: [...plan.drop],
+			stub: [...plan.stub],
+			count: plan.moved,
+		};
+		await open.durable.commit(async (tx) => {
+			const twice = await leavingAlready(tx, given);
+			if (twice.length > 0) throw invalid("args", `bots: already moved to a thread: ${twice.join(", ")}`);
+			const own = { ownership: { kind: "conversation" }, conversationId: chat.id, background: true } as const;
+			await tx.createTask(Moving, input, own);
+		}, context);
+		const { moved, leftOut, toolResults } = plan;
+		return { thread: title, moved, copied: given.length, leftOut, stayed: [...plan.stayed], toolResults };
+	});
 
 const startTool = (sources: Sources) =>
 	defineTool({
@@ -232,12 +441,13 @@ export function serveSessionsWorker(host: FacetHost<PiRoamPrincipal>): void {
 		};
 		const { is } = self.get(BotWork, { session: sources.runtime.value.session });
 		const Telling = telling(sources);
+		const Moving = moving(sources);
 		/** Whether this worker checked its thread's access: a restore starts a new one. */
 		let checked = false;
 		const always = defineExtension({
 			name: botsPlugin.id("bot-sessions"),
 			// In every session: what a worker left goes on before it knows what it is.
-			tasks: [Telling],
+			tasks: [Telling, Moving, Back],
 			hooks: [
 				hook(ToolTask, {
 					beforeTool: async (_call, api, context) => {
@@ -273,7 +483,10 @@ export function serveSessionsWorker(host: FacetHost<PiRoamPrincipal>): void {
 				}),
 			],
 		});
-		const chat = defineExtension({ name: botsPlugin.id("bot-chat"), tools: [startTool(sources)] });
+		const chat = defineExtension({
+			name: botsPlugin.id("bot-chat"),
+			tools: [startTool(sources), topicTool(sources, Moving)],
+		});
 		const thread = defineExtension({ name: botsPlugin.id("bot-thread"), tools: [tellTool(sources)] });
 		const given = self.writable<readonly (typeof always | typeof chat | typeof thread)[]>([always]);
 		self.contribute(HarnessPlugins, given);
@@ -331,18 +544,38 @@ export function serveSessionsWorker(host: FacetHost<PiRoamPrincipal>): void {
 							above: path.map((step) => step.workspace).filter((step) => step !== workspace),
 						}));
 					}, ctx),
-				write: async ({ request, kind, data, text }, ctx) => {
+				write: async ({ request, kind, data, parts }, ctx) => {
 					const { open, chat } = await chatOf(sources, ctx);
 					await open.durable.commit(async (tx) => {
 						const written = await tx.doc(WrittenDoc, request, null);
 						if (written.done) return;
 						written.done = true;
-						const content = [{ type: "text" as const, text }];
+						// What this plugin's own code hands on through its server.
+						const content = parts as ReturnType<typeof quotedWhole>;
 						const model = [{ role: "user" as const, content, timestamp: Date.now() }];
-						// What this plugin's own server code hands on.
 						await chat.admit(tx, { type: "write", entry: { kind, data: data as never, model } });
 					}, ctx);
 					return null;
+				},
+				undoMove: async ({ entry }, ctx) => {
+					const { open, chat } = await chatOf(sources, ctx);
+					await open.durable.commit(async (tx) => {
+						const mark = await tx.entry(entry as EntryId);
+						if (!ThreadMovedEntry.is(mark) || mark.conversationId !== chat.id)
+							throw invalid("args", "bots: nothing moved there", { message: messages.message("gone") });
+						if (await isBack(tx, entry)) return;
+						const own = {
+							ownership: { kind: "conversation" },
+							conversationId: chat.id,
+							background: true,
+						} as const;
+						(await tx.doc(BackDoc, String(entry), null)).task = await tx.createTask(Back, { mark: mark.id }, own);
+					}, ctx);
+					return null;
+				},
+				moveUndone: async ({ entry }, ctx) => {
+					const { open } = await chatOf(sources, ctx);
+					return open.durable.commit((tx) => isBack(tx, entry), ctx);
 				},
 			};
 		},

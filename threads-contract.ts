@@ -58,11 +58,19 @@ export const ThreadResultEntry = botsPlugin.entry<ThreadData>("thread-result");
 /** What a thread starts with from the main chat: messages as background, or a topic's own (`moved`) with a note on it. */
 export type FromChat = {
 	moved: boolean;
-	messages: { who: "person" | "bot"; at: number; text: string }[];
+	/** `name`: of another agent, a thread or a plugin. */
+	messages: { who: "person" | "bot" | "other"; name?: string; at: number; text: string }[];
 	leftOut: number;
 	note: string;
 };
 export const FromChatEntry = botsPlugin.entry<FromChat>("from-chat");
+
+type Quotable = { readonly who: "person" | "bot" | "other"; readonly name?: string | undefined; readonly text: string };
+/** A message as another agent reads it. */
+export const quote = ({ who, name, text }: Quotable): string =>
+	`${who === "person" ? "Person" : who === "bot" ? "You" : (name ?? "Someone")}: ${text}`;
+
+export const quoted = (said: readonly Quotable[]): string => said.map(quote).join("\n\n");
 
 /** The start of `text`, at most `max` long and never cut inside a character: half an emoji is changed on its way. */
 export const startOf = (text: string, max: number): string => {

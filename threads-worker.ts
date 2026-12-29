@@ -58,11 +58,12 @@ import {
 import { Expansion } from "@earendil-works/pi-roam/v1/worker/mentions";
 import { messages } from "./messages.ts";
 import { botsPlugin } from "./plugin.ts";
-import { lastSaid, quoted } from "./thread-talk.ts";
+import { lastSaid } from "./thread-talk.ts";
 import {
 	type FromChat,
 	FromChatEntry,
 	oneLine,
+	quoted,
 	startOf,
 	ThreadEntry,
 	ThreadResultEntry,

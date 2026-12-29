@@ -8,6 +8,7 @@ import {
 	nul,
 	obj,
 	oneOf,
+	opt,
 	Server,
 	Session,
 	SessionId,
@@ -24,6 +25,18 @@ import { type FromChat, RequestKey, ThreadText } from "./threads-contract.ts";
 
 /** The dialog with a thread's access; its piece is the thread's session. */
 export const AccessRoute = botsPlugin.modalRoute("access");
+
+/** How a thread is told what it is, before its first message. */
+export const THREAD_INTRO =
+	"You work in a thread: a chat of its own beside your main chat, with the same memory. The person reads and answers you " +
+	"here; the main chat does not see it. When there is a result the main chat should know, tell it in one short line with " +
+	"abhi__bots__thread__tell.";
+
+/** The bot's tools for its threads. */
+export const THREADS_NAMESPACE = {
+	name: "abhi__bots__threads",
+	description: "Threads beside this chat: start one for longer work, or move a topic of this chat to one.",
+};
 
 /** The most a thread tells the main chat at once. */
 export const LINE_MAX = 240;
@@ -73,6 +86,10 @@ export const BotThreads = botsPlugin.remote("bot-threads", {
 		start: method(obj({ session: SessionId, text: ThreadText, request: RequestKey }), Started),
 		/** Goes on with a start of this person's own that was cut off; one still under way is waited for. */
 		resume: method(obj({ request: RequestKey }), Started),
+		/** Brings back what `entry` of a main chat moved to a thread; the thread keeps its copy. */
+		undoMove: method(obj({ session: SessionId, entry: int({ min: 1 }) })),
+		/** Whether that came back, or is about to. */
+		moveUndone: method(obj({ session: SessionId, entry: int({ min: 1 }) }), bool()),
 		/** The roles a thread has outside its bot's project. */
 		access: method(obj({ session: SessionId }), arr(Missing)),
 		/** Takes back a thread's role at `workspace`, or every one, as the caller. */
@@ -92,6 +109,11 @@ export const BotWork = botsPlugin.remote("bot-work", {
 	state: { is: oneOf("chat", "thread", "none") },
 	methods: {
 		start: method(obj({ title: Title, text: ThreadText, request: RequestKey }), Started),
+		/** Starts a thread with a topic's messages (`parts`, as its model reads them), and `task` where there is one. */
+		startMoved: method(
+			obj({ title: Title, request: RequestKey, parts: arr(unknown()), from: unknown(), task: opt(ThreadText) }),
+			Started,
+		),
 		/** Goes on with the starts of the bot's own that were cut off. */
 		resume: method(obj({})),
 		/** Ends a start that its person stopped the bot in. */
@@ -125,7 +147,9 @@ export const ChatSide = botsPlugin.remote("chat-side", {
 		/** Settles once this worker knows, for good, that it is a thread: it has a thread's tool, and checks its access. */
 		joined: method(obj({})),
 		/** Writes an entry the agent reads with its next message, starting no run; once for each `request`. */
-		write: method(obj({ request: RequestKey, kind: str(), data: unknown(), text: str() })),
+		write: method(obj({ request: RequestKey, kind: str(), data: unknown(), parts: arr(unknown()) })),
+		undoMove: method(obj({ entry: int({ min: 1 }) })),
+		moveUndone: method(obj({ entry: int({ min: 1 }) }), bool()),
 	},
 });
 
@@ -134,5 +158,11 @@ type ThreadData = { session: SessionId; title: string };
 export const ThreadCardEntry = botsPlugin.entry<ThreadData>("thread-session");
 /** In the main chat, a line from a thread. */
 export const ThreadLineEntry = botsPlugin.entry<ThreadData & { line: string }>("thread-line");
+/** In the main chat, where `count` messages left its context for a thread, which was given `copied`. */
+export const ThreadMovedEntry = botsPlugin.entry<ThreadData & { count: number; copied: number }>("thread-moved-out");
+/** In the main chat, where those messages came back to its context. */
+export const ThreadBackEntry = botsPlugin.entry<ThreadData>("thread-moved-back");
+/** In the main chat, where a topic was to move and could not. */
+export const ThreadStayedEntry = botsPlugin.entry<{ title: string; why: string }>("thread-stayed");
 /** A thread's first message: what was asked, and the background it came with. */
 export const ThreadAskEntry = botsPlugin.entry<{ text: string; from: FromChat | null }>("thread-ask");

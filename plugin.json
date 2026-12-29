@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "abhi.bots",
+	"version": "0.1.0",
+	"title": "Bots",
+	"description": "Your bots in one app: start a chat with one, go back to past chats, and read, edit or undo what each remembers."
+}

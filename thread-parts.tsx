@@ -200,13 +200,13 @@ function useResult(
 	return result;
 }
 
-type Moved = { conversation: ConversationKey; title: string; count: number };
+type Moved = { conversation: ConversationKey; title: string; count: number; copied?: number };
 
 /** Where a topic left the chat: its thread's card, and Undo. */
 export function MovedCard(props: EntryRendererProps<Moved>) {
 	const { t } = useMessages(messages);
 	const { entry, committed, session } = props;
-	const { conversation, title, count } = entry.data;
+	const { conversation, title, count, copied = count } = entry.data;
 	const held = useBotOf(session)?.held;
 	const action = useAction(held);
 	const { overlap } = action;
@@ -233,8 +233,10 @@ export function MovedCard(props: EntryRendererProps<Moved>) {
 		<div className={styles.moved}>
 			<CardOf {...props} waits />
 			<div className={styles.cardHead}>
-				<Text className={styles.quiet}>{undone ? t("moveUndone") : t("movedOut", count)}</Text>
-				{undone === false && committed !== undefined && (
+				<Text className={styles.quiet}>
+					{undone ? t("moveUndone") : count === 0 ? t("copiedOut", copied) : t("movedOut", count)}
+				</Text>
+				{undone === false && count > 0 && committed !== undefined && (
 					<Button hierarchy="tertiary" aria-label={t("undoMove", title)} pending={action.pending} onClick={undo}>
 						{t("undo")}
 					</Button>
@@ -262,9 +264,9 @@ export function FromChatNote({ entry }: EntryRendererProps<FromChat>) {
 		<details className={styles.fromChat} open={moved}>
 			<summary>{t(moved ? "movedHere" : "background", said.length)}</summary>
 			{leftOut > 0 && <Text className={styles.quiet}>{t("leftOut", leftOut)}</Text>}
-			{said.map(({ who, at, text }) => (
+			{said.map(({ who, name, at, text }) => (
 				<div key={`${at} ${who} ${text.length}`}>
-					<Text className={styles.quiet}>{who === "person" ? t("you") : t("theBot")}</Text>
+					<Text className={styles.quiet}>{who === "person" ? t("you") : who === "bot" ? t("theBot") : name}</Text>
 					<p className={styles.text}>{text}</p>
 				</div>
 			))}

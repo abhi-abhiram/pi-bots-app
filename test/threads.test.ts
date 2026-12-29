@@ -10,7 +10,14 @@ import {
 	Workspace,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import { type ConversationKey, conversationId, conversationKey, INPUT_ENTRY } from "@earendil-works/pi-roam/v1/harness";
+import {
+	type ConversationKey,
+	conversationId,
+	conversationKey,
+	INPUT_ENTRY,
+	type InputAuthor,
+} from "@earendil-works/pi-roam/v1/harness";
+import type { MentionTypeName } from "@earendil-works/pi-roam/v1/mentions";
 import { SubagentToolsKind } from "@earendil-works/pi-roam/v1/subagents";
 import {
 	owner,
@@ -387,7 +394,7 @@ it("moves a topic with its tool calls to a thread that waits, and brings it back
 		shared: [await idOf("Tea in Lisbon?")],
 		note: "By train. Dates open.",
 	});
-	assert.match(answer, /"moved":2,"copied":3,"leftOut":0/);
+	assert.match(answer, /"moved":2,"copied":3,"leftOut":0,"stayed":\[\],"toolResults":1/);
 	const out = await movedOut();
 	const now = await contextNow();
 	assert.doesNotMatch(now, /How do I get|By train to|Fares: 40/);
@@ -523,6 +530,240 @@ it("leaves the oldest messages in the chat where a topic is too long for a threa
 	const now = await contextNow();
 	assert.match(now, /Old aaa/);
 	assert.doesNotMatch(now, /New bbb|Ok, old/);
+});
+
+const IMAGE = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+/** Puts `text` before the main chat as `author`'s, with a mentioned file and its image, and has it answered. */
+const sends = async (text: string, answer: string, author: InputAuthor, files = false) => {
+	const open = await h.harness(context);
+	h.respond([fauxAssistantMessage(answer)]);
+	const label = "plan.txt";
+	const at = text.indexOf(`@${label}`);
+	const mention = {
+		mention: {
+			type: "test.file" as MentionTypeName,
+			subject: null,
+			label,
+			at,
+			end: at + label.length + 1,
+			outcome: "expanded" as const,
+		},
+		content: [
+			{ type: "text" as const, text: "FILE: house number 7" },
+			{ type: "image" as const, data: IMAGE, mimeType: "image/png" },
+		],
+	};
+	const id = await open.submit(
+		undefined,
+		{ text, requestId: uuidv7(), author, mentions: async () => ({ text, mentions: files ? [mention] : [] }) },
+		context,
+	);
+	await (await open.durable.submission(id, context))!.wait(context);
+};
+/** The context of a thread, as its next request would have it. */
+const threadNow = async (conversation: ConversationKey) => {
+	const { durable } = await h.harness(context);
+	return read(await (await durable.conversation(conversationId(conversation), context))!.context(context));
+};
+
+it("takes a message's file and image along, and brings them back after a summary too", async () => {
+	await asBot();
+	const { person } = await owner(server, context);
+	await sends("Where is it? See @plan.txt", "At the corner.", { kind: "person", person, name: "P" }, true);
+	await say("Something else", "Sure.");
+	await move({ title: "Place", messages: [await idOf("Where is it"), await idOf("At the corner")], note: "Corner." });
+	const out = await movedOut();
+	assert.doesNotMatch(await contextNow(), /house number 7|"type":"image"/);
+	assert.match(await threadNow(out.data.conversation), /Where is it\?[\s\S]*house number 7[\s\S]*"type":"image"/);
+	await compact("SUMMARY");
+	await undo(out);
+	await cameBack();
+	assert.match(await contextNow(), /SUMMARY[\s\S]*Where is it\?[\s\S]*house number 7[\s\S]*"type":"image"/);
+});
+
+it("can undo again where an undo came to nothing", async () => {
+	await asBot();
+	await say("Lisbon by night", "Go to Alfama.");
+	await move({ title: "Lisbon", messages: [await idOf("Lisbon by night"), await idOf("Alfama")], note: "x" });
+	const out = await movedOut();
+	const { durable } = await h.harness(context);
+	const release = gate();
+	const began = gate();
+	h.respond([
+		async () => {
+			began.resolve();
+			await release.promise;
+			return fauxAssistantMessage("Later.");
+		},
+	]);
+	const run = h.ask("Busy", context);
+	await began.promise;
+	await undo(out);
+	const undone = () =>
+		h.host.root(
+			async (ctx) =>
+				(await ctx.get(ThreadStarter, { session: h.session })).undone({ conversation: out.data.conversation }, ctx),
+			context,
+			{ principal: { kind: "server" } },
+		);
+	assert.equal(await undone(), true, "it is about to come back");
+	const tasks = await durable.commit(
+		async (tx) => (await tx.scanTasks({ kind: "abhi.bots.thread-back-task" }, 10)).items,
+		context,
+	);
+	await durable.abortTask(tasks[0]!.id, context);
+	release.resolve();
+	await run;
+	assert.equal(await undone(), false);
+	await undo(out);
+	await cameBack();
+	assert.match(await contextNow(), /Lisbon by night/);
+	assert.equal(await undone(), true);
+});
+
+it("takes what the bot said between a question and its answer along, and tells of what stays", async () => {
+	await asBot();
+	h.respond([
+		fauxAssistantMessage(
+			[{ type: "text", text: "Let me look that up." }, fauxToolCall("codemode", { code: "return 'Fares: 40'" })],
+			{ stopReason: "toolUse" },
+		),
+		fauxAssistantMessage("By train to Lisbon."),
+	]);
+	await h.ask("How do I get to Lisbon?", context);
+	await say("And which tea?", "Green tea.");
+	const answer = await move({ title: "L", messages: [await idOf("How do I get"), await idOf("By train")], note: "x" });
+	assert.match(answer, /"moved":3,"copied":3,"leftOut":0,"stayed":\[\],"toolResults":1/);
+	const out = await movedOut();
+	assert.doesNotMatch(await contextNow(), /How do I get|look that up|Fares: 40|By train to/);
+	assert.match(await threadNow(out.data.conversation), /How do I get[\s\S]*look that up[\s\S]*By train to/);
+
+	const part = await move({ title: "Tea", messages: [await idOf("Green tea")], note: "x" });
+	assert.match(part, new RegExp(`"moved":1,"copied":1,"leftOut":0,"stayed":\\[${await idOf("And which tea")}\\]`));
+});
+
+it("moves a message once, also where two moves wait to land", async () => {
+	await asBot();
+	await say("Question A", "Reply A.");
+	await say("Question B", "Reply B.");
+	const [a, reply, b] = await Promise.all(["Question A", "Reply A.", "Question B"].map(idOf));
+	const call = (args: object) =>
+		`tools.${MOVE_NAMESPACE.name}__move(${JSON.stringify(args)}).then((it) => it.thread, (error) => error.message)`;
+	const first = call({ title: "First", messages: [a, reply], note: "x" });
+	const second = call({ title: "Second", messages: [reply, b], note: "x" });
+	for (const code of [`return [await ${first}, await ${second}]`]) {
+		h.respond([
+			fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("Moved."),
+		]);
+		await h.ask("Move both", context);
+		assert.match(h.results().at(-1)!.text, new RegExp(`"First"[\\s\\S]*already moved[^"]*${reply}`));
+	}
+	await movedOut();
+	assert.match(await contextNow(), /Question B/);
+	assert.equal((await entries()).filter((entry) => ThreadMovedEntry.is(entry)).length, 1);
+});
+
+it("never leaves an answer at the head of the chat without a question", async () => {
+	await asBot();
+	await say("The first question", "Its answer.");
+	await move({ title: "First", messages: [await idOf("The first question")], note: "x" });
+	const out = await movedOut();
+	const now = JSON.parse(await contextNow()) as { role: string }[];
+	assert.equal(now[0]?.role, "user");
+	assert.doesNotMatch(JSON.stringify(now), /The first question/);
+	assert.match(JSON.stringify(now), /moved to the thread “First”/);
+	await undo(out);
+	await cameBack();
+	assert.match(await contextNow(), /The first question[\s\S]*Its answer/);
+});
+
+it("brings back only what it took out, where a summary came before it", async () => {
+	await asBot();
+	await say("Lisbon by night", "Go to Alfama.");
+	await say("Something else", "Sure.");
+	const messages = [await idOf("Lisbon by night"), await idOf("Go to Alfama")];
+	const { durable } = await h.harness(context);
+	const chat = (await durable.conversation(ROOT_CONVERSATION_ID, context))!;
+	await chat.configure({ compaction: { keepRecentTokens: 1 } }, context);
+	const code = `return await tools.${MOVE_NAMESPACE.name}__move(${JSON.stringify({ title: "L", messages, note: "x" })})`;
+	const release = gate();
+	const began = gate();
+	const later = async (request: { readonly messages: readonly { readonly role: string }[] }) => {
+		if (read(request).includes("<conversation>")) return fauxAssistantMessage("SUMMARY of it all");
+		began.resolve();
+		await release.promise;
+		return fauxAssistantMessage("Moved.");
+	};
+	h.respond([fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" }), later, later]);
+	const run = h.ask("Move it", context);
+	await began.promise;
+	await chat.compact(undefined, context);
+	await new Promise((settled) => setTimeout(settled, 500));
+	release.resolve();
+	await run;
+	const out = await movedOut();
+	assert.match(await contextNow(), /SUMMARY of it all/);
+	await undo(out);
+	await cameBack();
+	assert.doesNotMatch(await contextNow(), /<messages>|Go to Alfama/);
+});
+
+it("says that messages were copied where none left the chat", async () => {
+	await asBot();
+	await say("Tea in Lisbon?", "There is a tea house.");
+	await move({ title: "Tea", messages: [], shared: [await idOf("Tea in Lisbon?")], note: "x" });
+	const out = await movedOut();
+	assert.deepEqual([out.data.count, out.data.copied], [0, 1]);
+	const now = await contextNow();
+	assert.match(now, /Tea in Lisbon\?/);
+	assert.match(now, /copied to the thread “Tea”/);
+	assert.doesNotMatch(now, /not here/);
+});
+
+it("moves what other agents and threads reported, with their names, and brings it back", async () => {
+	await asBot();
+	h.respond([
+		fauxAssistantMessage([fauxToolCall("codemode", { code: "return 'Fares: 40'" })], { stopReason: "toolUse" }),
+		fauxAssistantMessage("By train."),
+	]);
+	await h.ask("How do I get there?", context);
+	const conversation = "77" as ConversationKey;
+	await sends("The hotel has rooms.", "Good to know.", {
+		kind: "subagent",
+		conversation,
+		name: "Hotels",
+		outcome: "answered",
+	});
+	const session = h.session;
+	await sends("The sync is fixed.", "Thanks.", { kind: "agent", session, name: "Workspace Sync" });
+	h.respond([fauxAssistantMessage("Six sorted.")]);
+	await start("Tidy the list");
+	await eventually("its report", async () => (await told()).length === 1);
+	const report = (await entries()).find((entry) => ThreadResultEntry.is(entry))!.id;
+	await say("Something else", "Sure.");
+	const before = await contextNow();
+
+	// The report starts a turn of its own: the one before it leaves whole, with its tool calls.
+	await move({ title: "Way", messages: [await idOf("How do I get there"), await idOf("By train")], note: "x" });
+	const way = await movedOut();
+	assert.doesNotMatch(await contextNow(), /How do I get there|Fares: 40|By train/);
+	assert.match(await contextNow(), /The hotel has rooms/);
+	await undo(way);
+	await cameBack();
+
+	const messages = await Promise.all(["The hotel has", "Good to know", "The sync is", "Thanks."].map(idOf));
+	await move({ title: "Reports", messages: [...messages, report], note: "x" });
+	await eventually("it moved out", async () => (await entries()).filter((e) => ThreadMovedEntry.is(e)).length === 2);
+	const out = await movedOut();
+	assert.match(
+		await threadNow(out.data.conversation),
+		/Hotels: The hotel has rooms[\s\S]*You: Good to know[\s\S]*Workspace Sync: The sync is fixed[\s\S]*Tidy the list: Six sorted/,
+	);
+	assert.doesNotMatch(await contextNow(), /hotel has rooms|sync is fixed|Six sorted/);
+	await undo(out);
+	await eventually("it came back", async () => (await entries()).filter((e) => ThreadBackEntry.is(e)).length === 2);
+	assert.ok((await contextNow()).startsWith(before.slice(0, -1)));
 });
 
 it("refuses to move what is no message or is moved already", async () => {

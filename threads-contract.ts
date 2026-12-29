@@ -61,15 +61,16 @@ type ThreadData = { conversation: ConversationKey; title: string };
 export const ThreadEntry = botsPlugin.entry<ThreadData>("thread");
 /** In the main chat, what a thread answered: the bot reads it there, the person on the thread's card. */
 export const ThreadResultEntry = botsPlugin.entry<ThreadData>("thread-result");
-/** In the main chat, where `count` messages left its context for a thread. */
-export const ThreadMovedEntry = botsPlugin.entry<ThreadData & { count: number }>("thread-moved");
+/** In the main chat, where `count` messages left its context for a thread, which was given `copied`. */
+export const ThreadMovedEntry = botsPlugin.entry<ThreadData & { count: number; copied?: number }>("thread-moved");
 /** In the main chat, where those messages came back to its context. */
 export const ThreadBackEntry = botsPlugin.entry<ThreadData>("thread-back");
 
 /** What a thread starts with from the main chat: messages as background, or a topic's own (`moved`) with a note on it. */
 export type FromChat = {
 	moved: boolean;
-	messages: { who: "person" | "bot"; at: number; text: string }[];
+	/** `name`: of another agent, a thread or a plugin. */
+	messages: { who: "person" | "bot" | "other"; name?: string; at: number; text: string }[];
 	leftOut: number;
 	note: string;
 };

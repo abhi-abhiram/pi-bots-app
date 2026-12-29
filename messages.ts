@@ -57,6 +57,10 @@ export const messages = botsPlugin.messages({
 			count === 1
 				? "1 message moved to this thread. The bot goes on with it there."
 				: `${count} messages moved to this thread. The bot goes on with them there.`,
+		copiedOut: (count: number) =>
+			count === 1
+				? "1 message copied to this thread. It stays here too."
+				: `${count} messages copied to this thread. They stay here too.`,
 		undoMove: (title: string) => `Undo moving “${title}”`,
 		moveUndone: "Undone: the bot has these messages in this chat again.",
 		movedBack: (title: string) => `“${title}” is back in this chat`,

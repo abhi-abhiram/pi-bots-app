@@ -1,36 +1,41 @@
-// A bot in the coding app in a real browser: made, chatted with over several threads, and its memory changed. Set `SHOTS`
+// A bot in the coding app in a real browser: made, its threads working beside its chat, and its memory changed. Set `SHOTS`
 // to a folder to keep screenshots.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cp, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { Things } from "@earendil-works/pi-roam/v1/server";
-import { openPage, owner, TEST_MODEL_PROVIDER, testModelProvider } from "@earendil-works/pi-roam/v1/testing";
+import {
+	callAnswer,
+	openPage,
+	owner,
+	TEST_MODEL_PROVIDER,
+	testModelProvider,
+} from "@earendil-works/pi-roam/v1/testing";
+import { Bots } from "../contract.ts";
 import { botsRepository } from "./bots-folder.ts";
+import { OldChat } from "./old-chat/contract.ts";
+import { pluginCopy } from "./plugin-copy.ts";
 
-const ROOT = fileURLToPath(new URL("../", import.meta.url));
+const OLD_CHAT = fileURLToPath(new URL("old-chat", import.meta.url));
 
-/** The plugin on its own: the build refuses a `node_modules` with Pi Roam in it, which an installed plugin never has. */
-async function pluginCopy(): Promise<string> {
-	const copy = await mkdtemp(join(tmpdir(), "bots-app-"));
-	for (const file of await readdir(ROOT))
-		if (/\.(ts|tsx|css|json)$/.test(file) && !/^(tsconfig|biome|package-lock)/.test(file))
-			await cp(join(ROOT, file), join(copy, file));
-	return copy;
-}
+const SPAWN = `return await tools.pi__subagents__tools__spawn({ name: "Compare trains", task: "Compare them" })`;
 
 const started = Date.now();
 const step = (what: string) => console.log(`${((Date.now() - started) / 1000).toFixed(0)}s ${what}`);
 
-it("makes a bot, cuts its chat into threads, and changes what it remembers", async () => {
+it("makes a bot, runs threads beside its chat, and changes what it remembers", async () => {
 	const repository = await botsRepository();
 	const copy = await pluginCopy();
 	const page = await openPage(
-		{ plugins: [copy, TEST_MODEL_PROVIDER], as: owner, viewport: { width: 1280, height: 800, phone: false } },
+		{
+			plugins: [copy, OLD_CHAT, TEST_MODEL_PROVIDER],
+			as: owner,
+			viewport: { width: 1280, height: 800, phone: false },
+		},
 		context,
 	);
 	const { browser } = page;
@@ -71,8 +76,16 @@ it("makes a bot, cuts its chat into threads, and changes what it remembers", asy
 	try {
 		const by = await owner(page.server, context);
 		const pi = await page.server.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
-		// It answers by how many of its answers it sees: "First" again is a context begun anew.
-		await testModelProvider(page.server, { workspace: pi, by, script: ["First.", "Second."] }, context);
+		// Each chat first waits for a file: the main chat, the first to ask, for `main`, any thread for `thread`.
+		const wait = `cd "${repository}"; mkdir asked 2>/dev/null && file=main || file=thread; until [ -e $file ]; do sleep 0.1; done`;
+		const script = [
+			callAnswer("bash", { command: wait }),
+			"First.",
+			"Second.",
+			callAnswer("codemode", { code: SPAWN }),
+			"Third.",
+		];
+		await testModelProvider(page.server, { workspace: pi, by, script }, context);
 		await page.open("/?app=pi.coding.app");
 		await press("New bot");
 		await until("the name field", `document.querySelector("#bot-name") !== null`);
@@ -82,45 +95,85 @@ it("makes a bot, cuts its chat into threads, and changes what it remembers", asy
 		await press("Make bot");
 		await until(
 			"its chat",
-			`document.querySelector("[role=dialog]") === null && ${named("New thread")} !== undefined`,
+			`document.querySelector("[role=dialog]") === null && ${named("Start thread")} !== undefined`,
 		);
 		assert.match(await readFile(join(repository, "melina", "AGENTS.md"), "utf8"), /^# Melina/);
 		await until("one row in the sidebar", `${rows} === 1`);
 		assert.equal(await browser.evaluate(`${named("New bot")} === undefined`), true);
 
-		await say("Plan two days in Lisbon");
-		await shows("First.");
-		await say("Nothing fancy");
-		await shows("Second.");
-		await press("New thread");
-		await press("Undo new thread");
-		await shows("New thread undone");
-		await say("And by train?");
-		await shows("First.", 2);
-		await press("New thread");
-		await until("the mark", `document.querySelectorAll('[data-transcript-entry="abhi.bots.topic"]').length === 2`);
-		await say("Move my long run to Sunday");
-		await shows("First.", 3);
-		assert.equal(await browser.evaluate(rows), 1);
-		assert.equal(await browser.evaluate(`document.querySelectorAll('nav [aria-current="page"]').length`), 1);
-		await shot("chat");
+		const type = async (text: string) => {
+			await browser.evaluate(`document.querySelector("[contenteditable=true]").focus()`);
+			await browser.call("Input.insertText", { text });
+		};
+		const card = (title: string, state: string) => named(`Open thread “${title}”: ${state}`);
+		const rail = (title: string, state: string) =>
+			`[...document.querySelectorAll("nav a")].some((e) => e.innerText.replace(/\\s+/g, " ").trim() === ${JSON.stringify(`${title} ${state}`.trim())})`;
 
-		await press("Past threads");
-		await until("both threads", `${named("Continue “Plan two days in Lisbon”")} !== undefined`);
-		await browser.evaluate(`document.querySelector("input[type=search]").focus()`);
-		await browser.call("Input.insertText", { text: "by train" });
-		await until("the match", `${count("And by train?")} >= 2 && ${count("Move my long run")} === 1`);
-		await shot("past-threads");
-		await browser.evaluate(
-			`[...document.querySelectorAll("button")].find((e) => e.innerText.startsWith("Plan two days")).click()`,
+		// A thread runs to its end while the main chat works on its own answer.
+		await say("What is open from yesterday?");
+		await until(
+			"the main chat at work",
+			`document.body.innerText.includes("What is open") && ${named("Stop")} !== undefined`,
 		);
-		await until("the message", `decodeURIComponent(location.href).includes("~entry")`);
-		await shot("message");
-		await press("Continue “Plan two days in Lisbon”");
+		await type("Tidy the reading list");
+		await press("Start thread");
+		await until("the thread at work", rail("Tidy the reading list", "Working"));
+		await until("an empty composer", `document.querySelector("[contenteditable=true]").innerText.trim() === ""`);
+		await shot("both-working");
+		await writeFile(join(repository, "thread"), "");
+		await until("its answer in the sidebar", rail("Tidy the reading list", "New"));
+		assert.equal(await browser.evaluate(count("First.")), 0, "the main chat has not answered yet");
+		await writeFile(join(repository, "main"), "");
+		await until("the thread's card", `${card("Tidy the reading list", "New result")} !== undefined`);
+		await shows("First.", 2);
+		await shot("new-result");
+
+		// Opened from its card beside the chat, it is seen; a reply is answered there, and the card follows.
+		await press("Open thread “Tidy the reading list”: New result");
+		await until("both composers", `document.querySelectorAll("[contenteditable=true]").length === 2`);
+		await until("the thread seen", rail("Tidy the reading list", ""));
+		assert.equal(await browser.evaluate(`${count("Start thread")}`), 1, "only the main chat starts threads");
+		await shot("beside");
+		await browser.evaluate(`[...document.querySelectorAll("[contenteditable=true]")].at(-1).focus()`);
+		await browser.call("Input.insertText", { text: "Shorter, please" });
+		await browser.call("Input.dispatchKeyEvent", { type: "keyDown", ...enter });
+		await until("the reply on the card", `${card("Tidy the reading list", "Done")}?.innerText.includes("Second.")`);
+		await until("still seen", rail("Tidy the reading list", ""));
+		await shot("replied");
+
+		// From the sidebar, after a reload: what was seen stays so.
+		const chat = await browser.evaluate<string>("location.pathname.split('/-/')[0] + '?app=pi.coding.app'");
+		await page.open(chat);
+		await until("the card again", `${card("Tidy the reading list", "Done")} !== undefined`);
+
+		// One the bot starts itself: the subagents plugin's card and report in the chat, and a row like the others.
+		await say("And the trains?");
+		await until("the answer", `${count("Second.")} >= 2`);
+		await say("Compare them");
+		await until("the bot's own thread", rail("Compare trains", "New"));
+		await shows("Third.");
+		await shot("started-by-bot");
+		await browser.evaluate(
+			`[...document.querySelectorAll("nav a")].find((e) => e.innerText.includes("Compare trains")).click()`,
+		);
+		await until("it seen, from the sidebar", rail("Compare trains", ""));
+		await until("it beside the chat", `document.querySelectorAll("[contenteditable=true]").length === 2`);
+		await shot("from-sidebar");
+
+		// Marks and messages from before.
+		const [bot] = await page.server.host.root(async (ctx) => (await ctx.get(Bots, {})).bots.value, context, {
+			principal: by,
+		});
+		await page.server.host.root(async (ctx) => (await ctx.get(OldChat, { session: bot!.session })).cut(ctx), context);
+		await shows("New thread");
 		await shows("Back to “Plan two days in Lisbon”");
-		await say("Where do we eat?");
-		await shows("First.", 4);
-		await shot("continued");
+		await shows("New thread undone");
+		await shows("What is open from yesterday?");
+		assert.equal(
+			await browser.evaluate(`${named("New thread")} === undefined && ${named("Past threads")} === undefined`),
+			true,
+		);
+		await shot("old-marks");
 
 		// Its memory: an edit, its undo, and a draft that doesn't overwrite what the bot saved meanwhile.
 		const memory = join(repository, "melina", "memory");
@@ -152,12 +205,15 @@ it("makes a bot, cuts its chat into threads, and changes what it remembers", asy
 
 		await browser.size({ width: 390, height: 844, phone: true });
 		await page.open(await browser.evaluate<string>("location.pathname.split('/-/')[0] + '?app=pi.coding.app'"));
-		await until("the phone's chat", `${named("New thread")} !== undefined`);
+		await until("the phone's chat", `${named("Start thread")} !== undefined`);
 		assert.equal(await browser.evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
 		await shot("chat-phone");
-		await press("Past threads");
-		await until("the threads", `${named("Continue “Move my long run to Sunday”")} !== undefined`);
-		await shot("past-threads-phone");
+		await press("Open thread “Tidy the reading list”: Done");
+		await until(
+			"the thread alone",
+			`document.querySelectorAll("[contenteditable=true]").length === 1 && ${named("Start thread")} === undefined`,
+		);
+		await shot("thread-phone");
 	} finally {
 		await page.close(context);
 		await rm(copy, { recursive: true, force: true });

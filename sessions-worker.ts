@@ -5,6 +5,7 @@
 // that answer is told; later answers are the person's conversation there, and the thread's to tell.
 import {
 	allow,
+	BACKGROUND_CONTEXT,
 	type Context,
 	type Ctx,
 	constant,
@@ -143,7 +144,7 @@ const startTool = (sources: Sources) =>
 		replay: "safe",
 		description:
 			"Starts a thread, a chat of its own beside this one, and gives it work: for anything long, so this chat stays free. " +
-			"Use it rather than a subagent. It has your memory and gets this chat's last messages as background. It works at " +
+			"Use it rather than a subagent, also where your own instructions still say to use one. It has your memory and gets this chat's last messages as background. It works at " +
 			"once and tells you a line when there is a result: don't wait for it, and don't do its work here.",
 		parameters: obj({
 			title: described(str({ min: 1, max: 60 }), "What it is about, in a few words."),
@@ -152,7 +153,14 @@ const startTool = (sources: Sources) =>
 		structuredOutputSchema: Started,
 		execute: async ({ title, task }, api, context) => {
 			const start = { title: oneLine(title, 60), text: task, request: String(api.taskId) };
-			return answered(await asked(sources, (work, root) => work.start(start, root), context));
+			try {
+				return answered(await asked(sources, (work, root) => work.start(start, root), context));
+			} catch (error) {
+				// The person's Stop ends the start with it; a worker that ends leaves it, to be gone on with.
+				if (context.abortSignal?.aborted && sources.harness.value?.closing === false)
+					await asked(sources, (work, root) => work.cancel({ request: start.request }, root), BACKGROUND_CONTEXT);
+				throw error;
+			}
 		},
 	});
 

@@ -4,12 +4,21 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, type SessionId, uuidv7 } from "@earendil-works/pi-roam/v1";
+import {
+	BACKGROUND_CONTEXT as context,
+	type SessionId,
+	uuidv7,
+	Workspace,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
+import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { callAnswer, person } from "@earendil-works/pi-roam/v1/testing";
-import { BotThreads, ThreadAskEntry, ThreadCardEntry, ThreadLineEntry } from "../sessions-contract.ts";
+import { BotThreads, BotWork, ThreadAskEntry, ThreadCardEntry, ThreadLineEntry } from "../sessions-contract.ts";
 import { ThreadStore } from "../sessions-server.ts";
 import { type BotsWorld, botsWorld, pause } from "./bots-world.ts";
 import { run, type World } from "./world.ts";
+
+const NEW = { done: false };
 
 let b: BotsWorld;
 let w: World;
@@ -126,6 +135,110 @@ it("goes on by itself with a start of the bot's own", async () => {
 	await w.say(session, "Hi");
 	await w.eventually("it done", async () => (await b.stored()).some((each) => each.title === "Its own" && each.done));
 	assert.ok((await b.names(project)).includes("Its own"));
+});
+
+const agentsWork = <T>(session: SessionId, act: (work: Work, ctx: Ctx) => Promise<T>) =>
+	w.as(w.agentsOf(session), async (ctx) => act(await ctx.get(BotWork, { session }), ctx));
+type Ctx = Parameters<Parameters<World["asServer"]>[0]>[0];
+const getWork = (ctx: Ctx, session: SessionId) => ctx.get(BotWork, { session });
+type Work = Awaited<ReturnType<typeof getWork>>;
+/** Stores a start of the bot's own as one that was cut off. */
+const cutOff = (id: string, session: SessionId, title: string, made: SessionId | null = null) =>
+	w.asServer(async (ctx) =>
+		(await ctx.get(ThreadStore, {})).add(
+			{
+				bot: id,
+				chat: session,
+				request: `${session}:${title}`,
+				title,
+				text: `Do ${title}`,
+				person: null,
+				name: "",
+				at: Date.now(),
+				session: made,
+				...NEW,
+			},
+			ctx,
+		),
+	);
+const STARTS = run(`return "abhi__bots__threads__start" in tools
+	? await tools.abhi__bots__threads__start({ title: "Slow", task: "Work" }) : "a thread"`);
+
+it("forgets a start the person stopped the bot in, and leaves no chat of it", async () => {
+	const { session, project } = await b.bot("Halted", [STARTS, "Done.", "Then."]);
+	await w.say(session, "Start one");
+	await w.eventually("it starting", async () => (await b.stored()).some(({ chat }) => chat === session));
+	await w.asServer(async (ctx) => (await ctx.get(SessionControl, { session })).stop({}, ctx));
+	await w.eventually("it forgotten", async () => !(await b.stored()).some(({ chat }) => chat === session), 10);
+	await w.restart();
+	await w.say(session, "Hi");
+	await w.answered(session);
+	await pause(1_000);
+	assert.deepEqual(await b.names(project), ["Halted"]);
+});
+
+it("goes on with a start of the bot's own that the server was stopped in", async () => {
+	const { session, project } = await b.bot("Interrupted", [STARTS, "Done.", "Then."]);
+	await w.say(session, "Start one");
+	await w.eventually("it starting", async () => (await b.stored()).some(({ chat }) => chat === session));
+	await w.restart();
+	await w.answers(session);
+	await w.eventually("it done", async () => (await b.stored()).some(({ chat, done }) => chat === session && done));
+	assert.deepEqual((await b.names(project)).sort(), ["Interrupted", "Slow"]);
+});
+
+it("goes on with the bot's other starts where one can't go on, and ends that one", async () => {
+	const { id, session, project } = await b.bot("Blocked", ["Hello."]);
+	const archived = await w.session(project, "Put away", ["x"], false);
+	const gone = await w.session(project, "Deleted", ["x"], false);
+	// Refused while they are still being made.
+	const soon = (what: string, act: () => Promise<unknown>) =>
+		w.eventually(what, () =>
+			act().then(
+				() => true,
+				() => false,
+			),
+		);
+	await soon("it archived", () => w.archive(project, archived, true));
+	await soon("it deleted", () =>
+		w.as(w.by, async (ctx) =>
+			withTicks(await ctx.get(Workspace, { workspace: project }), "move")!.removeWorkspace({ workspace: gone }, ctx),
+		),
+	);
+	await cutOff(id, session, "Put away", archived);
+	await cutOff(id, session, "Deleted", gone);
+	await cutOff(id, session, "Fine");
+	await agentsWork(session, (work, ctx) => work.resume({}, ctx));
+	const rows = (await b.stored()).filter(({ chat }) => chat === session);
+	assert.deepEqual(rows.map(({ title, done }) => [title, done]).sort(), [
+		["Fine", true],
+		["Put away", true],
+	]);
+});
+
+it("ends a person's start whose main chat was archived meanwhile", async () => {
+	const { id, session, project } = await b.bot("Ended", ["Hello."]);
+	const made = await w.session(project, "Never asked", ["x"], false);
+	const request = uuidv7();
+	const row = { bot: id, chat: session, request: `${w.by.person}:${request}`, title: "Never asked", text: "Work" };
+	const rest = { person: w.by.person, name: "P", at: Date.now(), session: made, ...NEW };
+	await w.asServer(async (ctx) => (await ctx.get(ThreadStore, {})).add({ ...row, ...rest }, ctx));
+	await w.archive(project, session, true);
+	await assert.rejects(b.resume(request));
+	assert.ok(!(await b.stored()).some(({ chat }) => chat === session));
+	assert.deepEqual(await b.names(project), []);
+});
+
+it("does a start once where it is gone on with twice at once", async () => {
+	const { id, session, project } = await b.bot("Doubled", ["Hello."]);
+	await cutOff(id, session, "One");
+	await cutOff(id, session, "Two");
+	const again = { title: "Two", text: "Do Two", request: "Two" };
+	await Promise.all([
+		agentsWork(session, (work, ctx) => work.resume({}, ctx)),
+		agentsWork(session, (work, ctx) => work.start(again, ctx)),
+	]);
+	assert.deepEqual((await b.names(project)).sort(), ["Doubled", "One", "Two"]);
 });
 
 it("names two threads of the same words apart, and never cuts a title inside a character", async () => {

@@ -25,7 +25,7 @@ export async function botsWorld() {
 		const session = await w.session(w.pi, name, script, false);
 		await w.asServer(async (ctx) => (await ctx.get(BotStore, {})).set({ id, session }, ctx));
 		const moved = await w.as(w.by, async (ctx) =>
-			(await ctx.get(Bots, {})).toProject({ session, anyway: false }, ctx),
+			(await ctx.get(Bots, {})).toProject({ session, accepts: null }, ctx),
 		);
 		assert.ok(moved.kind === "moved", JSON.stringify(moved));
 		return { id, session, project: moved.project };

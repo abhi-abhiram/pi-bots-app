@@ -36,7 +36,7 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import type { InputAuthor } from "@earendil-works/pi-roam/v1/harness";
-import { admitOwner, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
+import { admitOwner, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { messages } from "./messages.ts";
 import { botsPlugin } from "./plugin.ts";
@@ -108,6 +108,11 @@ function askText(text: string, from: FromChat | null): string {
 	return `${THREAD}${background}\n\n${text}`;
 }
 
+const gone = () => invalid("args", "bots: no such start", { message: messages.message("gone") });
+/** How often, and how long apart, the chat of a start that came to nothing is asked to go. */
+const REMOVE_TRIES = 20;
+const REMOVE_RETRY_MS = 500;
+
 /** The starts under way on this server, by request: asked for again meanwhile, one is waited for. */
 const underWay = new Map<string, Promise<Started>>();
 
@@ -116,6 +121,7 @@ export type Bot = { readonly id: string; readonly session: SessionId };
 function threads(self: Self<PiRoamPrincipal>) {
 	const store = self.get(ThreadStore, {});
 	const { homes } = self.get(ProjectStore, {});
+	const things = self.get(Things, {});
 	const runtime = self.registry(ServerRuntime);
 	const asServer = <T>(act: (root: Asker) => Promise<T>, ctx: Asker): Promise<T> => runtime.value.host.root(act, ctx);
 	const chatSide = <T>(
@@ -136,9 +142,46 @@ function threads(self: Self<PiRoamPrincipal>) {
 		return undefined;
 	};
 
+	/** Removes the chat of a start that nothing was said in, and forgets the start. */
+	const undo = async ({ request, session, bot, title }: Row, ctx: Asker): Promise<void> => {
+		const project = homes.value.find((home) => home.bot === bot)?.project;
+		const made = session ?? (project === undefined ? undefined : await leftBehind(project, title, ctx));
+		if (made !== undefined && project !== undefined) {
+			const move = withTicks(await ctx.get(Workspace, { workspace: project }), "move");
+			// Pi Roam removes none that it is still making.
+			for (let tries = 1; ; tries++)
+				try {
+					await move?.removeWorkspace({ workspace: made }, ctx);
+					break;
+				} catch (error) {
+					if (ctx.abortSignal?.aborted) throw error;
+					if (tries === REMOVE_TRIES) break;
+					await new Promise((settled) => setTimeout(settled, REMOVE_RETRY_MS));
+				}
+		}
+		await store.drop({ request }, ctx);
+	};
+	/** Ends a start that nothing can come of any more; the thread where it is archived, as the list shows it then. */
+	const ended = async (row: Row, ctx: Asker): Promise<Started | undefined> => {
+		const { request, chat, session, title } = row;
+		const rows = await things.archivedOf({ workspaces: [chat, ...(session === null ? [] : [session])] }, ctx);
+		const archived = new Map(rows.map(({ workspace, archived }) => [workspace, archived]));
+		if (session !== null && archived.get(session) === true) {
+			await store.change({ request, session, done: true }, ctx);
+			return { session, title };
+		}
+		const deleted = session !== null && !archived.has(session);
+		if (!deleted && archived.get(chat) === false) return undefined;
+		if (deleted) await store.drop({ request }, ctx);
+		else await undo(row, ctx);
+		throw gone();
+	};
+
 	/** Goes through a start's steps, those left of it, as the caller. */
 	const goOn = async (row: Row, again: boolean, ctx: Asker): Promise<Started> => {
 		const { bot, chat, request, title, person } = row;
+		const over = again ? await ended(row, ctx) : undefined;
+		if (over !== undefined) return over;
 		const project = homes.value.find((home) => home.bot === bot)?.project;
 		if (project === undefined) throw invalid("args", "bots: this bot has no project of its own");
 		const begun = await chatSide(chat, (side, root) => side.begin({ text: row.text }, root), ctx);
@@ -188,11 +231,14 @@ function threads(self: Self<PiRoamPrincipal>) {
 	const started = (row: Row): Started | undefined =>
 		row.done && row.session !== null ? { session: row.session, title: row.title } : undefined;
 
-	/** Goes on with `row`, once at a time. */
-	const run = (row: Row, again: boolean, ctx: Asker): Promise<Started> => {
-		const { request } = row;
+	/** Goes on with the start `request` as it is stored now, once at a time. */
+	const run = (request: string, again: boolean, ctx: Asker): Promise<Started> => {
 		const now = underWay.get(request);
 		if (now !== undefined) return now;
+		const row = store.threads.value.find((each) => each.request === request);
+		if (row === undefined) return Promise.reject(gone());
+		const known = started(row);
+		if (known !== undefined) return Promise.resolve(known);
 		const mine = goOn(row, again, ctx)
 			.catch(async (error: unknown) => {
 				// Refused before there was a session: nothing to go on with. Anything later, or a stop, goes on.
@@ -210,10 +256,20 @@ function threads(self: Self<PiRoamPrincipal>) {
 		ctx: Asker,
 	) => {
 		const known = store.threads.value.find(({ request }) => request === asked.request);
-		const row = known ?? (await store.add({ ...asked, at: Date.now(), session: null, done: false }, ctx));
-		return started(row) ?? run(row, known !== undefined, ctx);
+		if (known === undefined) await store.add({ ...asked, at: Date.now(), session: null, done: false }, ctx);
+		return run(asked.request, known !== undefined, ctx);
 	};
-	return { store, homes, chatSide, started, run, start };
+	/** Ends the start `request`, which its person stopped; one whose thread was asked already goes on. */
+	const cancel = async (request: string, ctx: Asker): Promise<void> => {
+		await underWay.get(request)?.catch(() => undefined);
+		const row = store.threads.value.find((each) => each.request === request);
+		if (row === undefined || row.done) return;
+		const { session } = row;
+		if (session !== null && (await chatSide(session, (side, root) => side.used({}, root), ctx)))
+			await run(request, true, ctx);
+		else await undo(row, ctx);
+	};
+	return { store, homes, chatSide, run, start, cancel };
 }
 
 export function serveThreadSessions(
@@ -257,7 +313,7 @@ export function serveThreadSessions(
 	host.serve(
 		BotThreads,
 		(_params, principal, _admitted, self) => {
-			const { store, started, run, start } = threads(self);
+			const { store, run, start } = threads(self);
 			const bots = botsOf(self);
 			/** A person's own starts, apart from any other's. */
 			const own = principal.kind === "person" ? `${principal.person}:` : undefined;
@@ -287,9 +343,8 @@ export function serveThreadSessions(
 				},
 				resume: async ({ request }, ctx) => {
 					const row = store.threads.value.find((each) => each.request === `${own}${request}`);
-					if (own === undefined || row === undefined)
-						throw invalid("args", "bots: no such start", { message: messages.message("gone") });
-					return started(row) ?? run(row, true, ctx);
+					if (own === undefined || row === undefined) throw gone();
+					return run(row.request, true, ctx);
 				},
 			};
 		},
@@ -298,7 +353,7 @@ export function serveThreadSessions(
 	host.serve(
 		BotWork,
 		({ session }, _principal, _admitted, self) => {
-			const { store, homes, chatSide, run, start } = threads(self);
+			const { store, homes, chatSide, run, start, cancel } = threads(self);
 			const bots = botsOf(self);
 			const isChat = (now: readonly Bot[], homed: readonly { readonly bot: string }[]) => {
 				const bot = now.find((each) => each.session === session)?.id;
@@ -332,7 +387,15 @@ export function serveThreadSessions(
 					),
 				resume: async (_args, ctx) => {
 					for (const row of store.threads.value)
-						if (row.chat === session && row.person === null && !row.done) await run(row, true, ctx);
+						if (row.chat === session && row.person === null && !row.done)
+							// One that can't go on now holds up no other: it is tried again when this chat's worker next starts.
+							await run(row.request, true, ctx).catch((error: unknown) => {
+								if (ctx.abortSignal?.aborted) throw error;
+							});
+					return null;
+				},
+				cancel: async ({ request }, ctx) => {
+					await cancel(`${session}:${request}`, ctx);
 					return null;
 				},
 				tell: async ({ line, request }, ctx) => {

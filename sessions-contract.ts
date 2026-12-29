@@ -66,6 +66,8 @@ export const BotWork = botsPlugin.remote("bot-work", {
 		start: method(obj({ title: Title, text: ThreadText, request: RequestKey }), Started),
 		/** Goes on with the starts of the bot's own that were cut off. */
 		resume: method(obj({})),
+		/** Ends a start that its person stopped the bot in. */
+		cancel: method(obj({ request: RequestKey })),
 		/** A thread's line to the main chat, once for each `request`. */
 		tell: method(obj({ line: str({ min: 1 }), request: RequestKey })),
 	},

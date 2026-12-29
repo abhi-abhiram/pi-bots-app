@@ -5,7 +5,7 @@
 // in it, so it may be answering meanwhile.
 //
 // A thread's conversation, its anchor and its `delivery` task are made in one commit, then the thread is registered, then
-// the task sends the person's text and puts the card in the main chat. So a start cut off anywhere goes on
+// the task gives it what it starts with, sends it what to do and puts the card in the main chat. So a start cut off anywhere goes on
 // by itself once registered, and is cleared away when a worker starts if it never was; asking again with the same request
 // takes the thread that is there.
 import {
@@ -24,7 +24,13 @@ import {
 	until,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import { type ConversationKey, conversationId, conversationKey, inputDraft } from "@earendil-works/pi-roam/v1/harness";
+import {
+	type ConversationKey,
+	conversationId,
+	conversationKey,
+	type InputAuthor,
+	inputDraft,
+} from "@earendil-works/pi-roam/v1/harness";
 import { SubagentToolsKind } from "@earendil-works/pi-roam/v1/subagents";
 import {
 	AssistantEntry,
@@ -52,7 +58,16 @@ import {
 import { Expansion } from "@earendil-works/pi-roam/v1/worker/mentions";
 import { messages } from "./messages.ts";
 import { botsPlugin } from "./plugin.ts";
-import { oneLine, startOf, ThreadEntry, ThreadResultEntry, ThreadStarter } from "./threads-contract.ts";
+import { lastSaid, quoted } from "./thread-talk.ts";
+import {
+	type FromChat,
+	FromChatEntry,
+	oneLine,
+	startOf,
+	ThreadEntry,
+	ThreadResultEntry,
+	ThreadStarter,
+} from "./threads-contract.ts";
 
 /** The most of an answer the main chat's bot reads; the thread has all of it. */
 const RESULT_MAX = 4_000;
@@ -117,26 +132,62 @@ const written = (kind: string, data: { conversation: string; title: string }, te
 const registered = (now: SessionSettings | undefined | null, conversation: ConversationKey): boolean =>
 	now?.known === true && now.conversations.get(conversation)?.name !== undefined;
 
-type Delivery = { thread: ConversationId; title: string; text: string; person: string; name: string };
+/** `text`: what it is asked, by `author`; none: it waits for the person.  */
+type Delivery = {
+	thread: ConversationId;
+	title: string;
+	text?: string;
+	author?: InputAuthor;
+	from?: FromChat;
+	/** As stored before `author`. */
+	person?: string;
+	name?: string;
+};
+
+/** What a thread reads of the messages it starts with. */
+function fromChatText({ messages }: FromChat): string {
+	return `Background: the last messages of the main chat, from before this thread was started. They are not your task; use them only to understand it.\n\n<background>\n${quoted(messages)}\n</background>`;
+}
 
 /**
- * Sends a thread's first message once it is registered, then puts its card in the main chat: a commit takes one of the
- * two, so each is a step of its own, which a restart goes on from.
+ * Gives a thread what it starts with, sends it what to do once it is registered, then puts its card in the main chat: a
+ * commit takes one of them, so each is a step of its own, which a restart goes on from.
  */
 export const delivery = ({ settings, harness }: Sources) =>
-	defineTask<Delivery, { phase: "send" } | { phase: "card" }, null>({
+	defineTask<Delivery, { phase: "from" } | { phase: "send" } | { phase: "card" }, null>({
 		name: botsPlugin.id("thread-deliver"),
 		version: 1,
-		initial: () => ({ phase: "send" }),
+		initial: ({ from }) => ({ phase: from === undefined ? "send" : "from" }),
 		phases: {
-			send: async ({ input: { thread, text, person, name } }, runtime, context) => {
+			from: async ({ input: { thread, from } }, runtime, context) => {
+				await until(settings, (now) => registered(now, conversationKey(thread)), context);
+				const child = (await runtime.conversation(thread, context))!;
+				const entry = {
+					kind: FromChatEntry.kind,
+					data: from!,
+					model: [
+						{
+							role: "user" as const,
+							content: [{ type: "text" as const, text: fromChatText(from!) }],
+							timestamp: runtime.now(),
+						},
+					],
+				};
+				await runtime.commit(async (tx) => {
+					await child.admit(tx, { type: "write", entry });
+					return { status: "running", checkpoint: { phase: "send" } };
+				}, context);
+			},
+			send: async ({ input }, runtime, context) => {
+				const { thread, text } = input;
 				await until(settings, (now) => registered(now, conversationKey(thread)), context);
 				// Its model applies before its first request.
 				await (await until(harness, (value) => value !== undefined, context))!.ready(context);
 				const child = (await runtime.conversation(thread, context))!;
+				// Stored as the server gave it.
+				const person = { kind: "person", person: input.person as PersonId, name: input.name ?? "" } as const;
 				await runtime.commit(async (tx) => {
-					// Stored as the server gave it.
-					await child.admit(tx, inputDraft({ kind: "person", person: person as PersonId, name }, text, []));
+					if (text !== undefined) await child.admit(tx, inputDraft(input.author ?? person, text, []));
 					return { status: "running", checkpoint: { phase: "card" } };
 				}, context);
 			},
@@ -214,8 +265,90 @@ async function onServer(agent: SessionObjects["agent"], conversation: Conversati
 	}
 }
 
+type Asked = {
+	/** One start: asked again, it is the same thread. */
+	readonly key: string;
+	/** What it is called, made unique among the session's threads. */
+	readonly title: string;
+	/** What the thread is given, read once it may be started. */
+	readonly content: (open: OpenHarness, main: ConversationKey) => Promise<Omit<Delivery, "thread" | "title">>;
+};
+
+/**
+ * Starts a thread as the session's agents, while they may start subagents. `starting`: the threads this worker is
+ * starting, which are no leftovers though not registered yet, and their titles.
+ */
+async function makeThread(
+	sources: Sources & { readonly runtime: RegistryValue<WorkerRuntime> },
+	starting: Map<ConversationId, string>,
+	{ key, title: line, content }: Asked,
+	context: Context,
+): Promise<{ conversation: ConversationKey; title: string }> {
+	const { settings, harness, runtime } = sources;
+	const open = (await until(harness, (value) => value !== undefined, context))!;
+	await open.ready(context);
+	const known = settings.value;
+	if (open.closing || !known?.known || known.ended) throw invalid("args", "bots: this chat has ended");
+	const { objects } = open;
+	const spawn = withTicks(objects?.agent, "spawn");
+	const off = () => forbidden("bots: no subagents here", { message: messages.message("threadsOff") });
+	if (objects === undefined || spawn === undefined) throw off();
+	// As the agents, in a call of the worker's own.
+	const allowed = await runtime.value.host.root(async (root) => {
+		const tools = await inEffectAt(objects.here, undefined, SubagentToolsKind, root);
+		return withTicks(tools, "use")?.enabled.value === true;
+	}, context);
+	if (!allowed) throw off();
+	const given = await content(open, known.main);
+	// `main` names the main agent.
+	const names = new Set(["main", ...starting.values()]);
+	for (const own of known.conversations.values()) if (own.name !== undefined) names.add(own.name);
+	let title = line;
+	for (let n = 2; names.has(title); n++) title = `${line} (${n})`;
+	const Deliver = delivery(sources);
+	const made = await open.durable.commit(async (tx) => {
+		const asked = await tx.doc(RequestDoc, key, null);
+		if (asked.made !== null) {
+			const { thread, anchor, title } = asked.made;
+			const ended = (await tx.task(anchor))?.state.status === "terminal";
+			if (!ended || registered(settings.value, conversationKey(thread))) {
+				starting.set(thread, title);
+				return { thread, anchor, title };
+			}
+		}
+		const anchor = await tx.createTask(Anchor, null, {
+			ownership: { kind: "conversation" },
+			conversationId: conversationId(known.main),
+			background: true,
+		});
+		const ownership = { ownership: { kind: "task", taskId: anchor } } as const;
+		const { id: thread } = await tx.createConversation(ownership);
+		await tx.createTask(Deliver, { ...given, thread, title }, ownership);
+		(await tx.doc(ThreadDoc, thread)).title = title;
+		starting.set(thread, title);
+		asked.made = { thread, anchor, title };
+		return { thread, anchor, title };
+	}, context);
+	const conversation = conversationKey(made.thread);
+	try {
+		if (!registered(settings.value, conversation))
+			try {
+				await runtime.value.host.root((root) => spawn.addAgent({ conversation, name: made.title }, root), context);
+			} catch (error) {
+				// Registered all the same where only the answer was lost, or by the same request asked twice. Not known:
+				// left as it is, for the person's next try or the next worker's start.
+				const there = await onServer(objects.agent, conversation, context).catch(() => undefined);
+				if (there === false) await open.durable.abortTask(made.anchor, context);
+				if (there !== true) throw error;
+			}
+		await until(settings, (now) => registered(now, conversation), context);
+	} finally {
+		starting.delete(made.thread);
+	}
+	return { conversation, title: made.title };
+}
+
 export function serveThreads(host: FacetHost<PiRoamPrincipal>): void {
-	/** The threads this worker is starting, which are no leftovers though not registered yet, and their titles. */
 	const starting = new Map<ConversationId, string>();
 	contribute(host, botsPlugin.id("threads"), (self) => {
 		const settings = self.registry(SessionSettings);
@@ -285,90 +418,38 @@ export function serveThreads(host: FacetHost<PiRoamPrincipal>): void {
 			const harness = self.registry(SessionHarness);
 			const settings = self.registry(SessionSettings);
 			const runtime = self.registry(WorkerRuntime);
-			const Deliver = delivery({ settings, harness });
 			return {
 				start: async ({ text: typed, request, person, name }, ctx) => {
 					const said = typed.trim();
 					if (said === "") throw invalid("args", "bots: an empty thread");
-					const open = (await until(harness, (value) => value !== undefined, ctx))!;
-					await open.ready(ctx);
-					const known = settings.value;
-					if (open.closing || !known?.known || known.ended) throw invalid("args", "bots: this chat has ended");
-					const { objects } = open;
-					const spawn = withTicks(objects?.agent, "spawn");
-					const off = () => forbidden("bots: no subagents here", { message: messages.message("threadsOff") });
-					if (objects === undefined || spawn === undefined) throw off();
-					// As the agents, in a call of the worker's own.
-					const allowed = await runtime.value.host.root(async (root) => {
-						const tools = await inEffectAt(objects.here, undefined, SubagentToolsKind, root);
-						return withTicks(tools, "use")?.enabled.value === true;
-					}, ctx);
-					if (!allowed) throw off();
-					// A prompt template (`/name …`) is filled in, as Send does.
-					const text = said.startsWith("/")
-						? (
-								await (
-									await ctx.get(Expansion, {})
-								).expand(
-									{
-										conversation: known.main,
-										text: said,
-										mentions: [],
-										deadline: (Date.now() + EXPAND_MS) as EpochMs,
-									},
-									ctx,
-								)
-							).text
-						: said;
-					// `main` names the main agent.
-					const names = new Set(["main", ...starting.values()]);
-					for (const own of known.conversations.values()) if (own.name !== undefined) names.add(own.name);
-					const line = oneLine(said, 60);
-					let title = line;
-					for (let n = 2; names.has(title); n++) title = `${line} (${n})`;
-					const made = await open.durable.commit(async (tx) => {
-						const asked = await tx.doc(RequestDoc, `${person}:${request}`, null);
-						if (asked.made !== null) {
-							const { thread, anchor, title } = asked.made;
-							const ended = (await tx.task(anchor))?.state.status === "terminal";
-							if (!ended || registered(settings.value, conversationKey(thread))) {
-								starting.set(thread, title);
-								return { thread, anchor, title };
-							}
-						}
-						const anchor = await tx.createTask(Anchor, null, {
-							ownership: { kind: "conversation" },
-							conversationId: conversationId(known.main),
-							background: true,
-						});
-						const ownership = { ownership: { kind: "task", taskId: anchor } } as const;
-						const { id: thread } = await tx.createConversation(ownership);
-						await tx.createTask(Deliver, { thread, title, text, person, name }, ownership);
-						(await tx.doc(ThreadDoc, thread)).title = title;
-						starting.set(thread, title);
-						asked.made = { thread, anchor, title };
-						return { thread, anchor, title };
-					}, ctx);
-					const conversation = conversationKey(made.thread);
-					try {
-						if (!registered(settings.value, conversation))
-							try {
-								await runtime.value.host.root(
-									(root) => spawn.addAgent({ conversation, name: made.title }, root),
-									ctx,
-								);
-							} catch (error) {
-								// Registered all the same where only the answer was lost, or by the same request asked twice. Not known:
-								// left as it is, for the person's next try or the next worker's start.
-								const there = await onServer(objects.agent, conversation, ctx).catch(() => undefined);
-								if (there === false) await open.durable.abortTask(made.anchor, ctx);
-								if (there !== true) throw error;
-							}
-						await until(settings, (now) => registered(now, conversation), ctx);
-					} finally {
-						starting.delete(made.thread);
-					}
-					return { conversation, title: made.title };
+					const content = async (open: OpenHarness, main: ConversationKey) => {
+						// A prompt template (`/name …`) is filled in, as Send does.
+						const text = said.startsWith("/")
+							? (
+									await (
+										await ctx.get(Expansion, {})
+									).expand(
+										{
+											conversation: main,
+											text: said,
+											mentions: [],
+											deadline: (Date.now() + EXPAND_MS) as EpochMs,
+										},
+										ctx,
+									)
+								).text
+							: said;
+						const chat = (await open.durable.conversation(conversationId(main), ctx))!;
+						const last = lastSaid(await chat.context(ctx)).map(({ who, at, text }) => ({ who, at, text }));
+						const author = { kind: "person", person, name } as const;
+						return {
+							text,
+							author,
+							...(last.length === 0 ? {} : { from: { moved: false, messages: last, leftOut: 0, note: "" } }),
+						};
+					};
+					const asked = { key: `${person}:${request}`, title: oneLine(said, 60), content };
+					return makeThread({ settings, harness, runtime }, starting, asked, ctx);
 				},
 			};
 		},

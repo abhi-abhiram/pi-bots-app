@@ -10,9 +10,9 @@ import { messages } from "./messages.ts";
 import { NEW_BOT_SECTION, NewBot } from "./new-bot.tsx";
 import { MemoryPane, ThreadsPane } from "./panes.ts";
 import { botsPlugin } from "./plugin.ts";
-import { ResultMark, StartThreadButton, TakenBackMark, ThreadCard, TopicMark } from "./thread-parts.tsx";
+import { FromChatNote, ResultMark, StartThreadButton, TakenBackMark, ThreadCard, TopicMark } from "./thread-parts.tsx";
 import { THREADS_SECTION } from "./thread-rail.tsx";
-import { ThreadEntry, ThreadResultEntry } from "./threads-contract.ts";
+import { FromChatEntry, ThreadEntry, ThreadResultEntry } from "./threads-contract.ts";
 import { ThreadsButton, ThreadsPanel } from "./threads-panel.tsx";
 
 export default defineFacet((_host, self) => {
@@ -23,6 +23,7 @@ export default defineFacet((_host, self) => {
 	composerPart(self, { slot: "footer", part: botsPlugin.id("memory"), component: MemoryButton });
 	entryRenderer(self, ThreadEntry, ThreadCard);
 	entryRenderer(self, ThreadResultEntry, ResultMark);
+	entryRenderer(self, FromChatEntry, FromChatNote);
 	entryRenderer(self, TopicEntry, TopicMark);
 	entryRenderer(self, TakenBackEntry, TakenBackMark);
 	// Opened by the composer's buttons, which only a bot's chat has.

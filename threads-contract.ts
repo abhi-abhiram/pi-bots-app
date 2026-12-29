@@ -55,6 +55,15 @@ type ThreadData = { conversation: ConversationKey; title: string };
 export const ThreadEntry = botsPlugin.entry<ThreadData>("thread");
 /** In the main chat, what a thread answered: the bot reads it there, the person on the thread's card. */
 export const ThreadResultEntry = botsPlugin.entry<ThreadData>("thread-result");
+/** What a thread starts with from the main chat: messages as background, or a topic's own (`moved`) with a note on it. */
+export type FromChat = {
+	moved: boolean;
+	messages: { who: "person" | "bot"; at: number; text: string }[];
+	leftOut: number;
+	note: string;
+};
+export const FromChatEntry = botsPlugin.entry<FromChat>("from-chat");
+
 /** The start of `text`, at most `max` long and never cut inside a character: half an emoji is changed on its way. */
 export const startOf = (text: string, max: number): string => {
 	if (text.length <= max) return text;

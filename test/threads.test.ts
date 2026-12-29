@@ -272,6 +272,35 @@ it("tells the main chat that a thread was stopped", async () => {
 	assert.match((await told())[0]!, /“Work” was stopped/);
 });
 
+/** What the model was asked with, without its instructions. */
+const read = (request: { readonly messages: readonly { readonly role: string }[] }) =>
+	JSON.stringify(request.messages.filter(({ role }) => role !== "system"));
+const say = async (text: string, answer: string) => {
+	h.respond([fauxAssistantMessage(answer)]);
+	await h.ask(text, context);
+};
+it("gives a thread the last messages of the chat as background, apart from its task and title", async () => {
+	for (let n = 1; n <= 4; n++) await say(`Question ${n}`, `Answer ${n} ${"y".repeat(n === 4 ? 5_000 : 1)}`);
+	let asked = "";
+	h.respond([
+		(request) => {
+			asked = read(request);
+			return fauxAssistantMessage("Done.");
+		},
+	]);
+	const { title } = await start("Do that one");
+	await eventually("its request", async () => asked !== "");
+	assert.equal(title, "Do that one");
+	assert.match(
+		asked,
+		/Background[\s\S]*not your task[\s\S]*Person: Question 2[\s\S]*You: Answer 4[\s\S]*\(cut\)[\s\S]*Do that one/,
+	);
+	assert.doesNotMatch(asked, /Question 1/);
+	assert.ok(asked.length < 11_000);
+	const card = (await entries()).find((entry) => ThreadEntry.is(entry));
+	assert.doesNotMatch(JSON.stringify(card), /Question/);
+});
+
 it("starts none where subagents are switched off", async () => {
 	const by = await owner(server, context);
 	await server.host.root(

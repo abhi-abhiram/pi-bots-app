@@ -15,6 +15,7 @@ import { useEffect, useRef, useState } from "react";
 import styles from "./bots.module.css";
 import { type BotsHeld, useBotOf } from "./bots-data.ts";
 import { messages } from "./messages.ts";
+import type { FromChat } from "./threads-contract.ts";
 import { type Thread, useThreads } from "./threads-data.ts";
 
 /** What the composer holds: words, and chips of which a paste and a quote are text too. */
@@ -187,6 +188,23 @@ function useResult(
 		};
 	}, [held, overlap, session, conversation, working, at]);
 	return result;
+}
+
+/** At the top of a thread: what it knows from the chat, folded. */
+export function FromChatNote({ entry }: EntryRendererProps<FromChat>) {
+	const { t } = useMessages(messages);
+	const { messages: said } = entry.data;
+	return (
+		<details className={styles.fromChat}>
+			<summary>{t("background", said.length)}</summary>
+			{said.map(({ who, at, text }) => (
+				<div key={`${at} ${who} ${text.length}`}>
+					<Text className={styles.quiet}>{who === "person" ? t("you") : t("theBot")}</Text>
+					<p className={styles.text}>{text}</p>
+				</div>
+			))}
+		</details>
+	);
 }
 
 /** Nothing: the thread's card shows its answer. */

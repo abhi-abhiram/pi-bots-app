@@ -41,6 +41,10 @@ export const messages = botsPlugin.messages({
 		stopped: "Stopped",
 		putAway: "Archived",
 		workingWhy: "Works on its own. You can keep chatting here.",
+		background: (count: number) =>
+			count === 1 ? "Knows the chat's last message" : `Knows the chat's last ${count} messages`,
+		you: "You",
+		theBot: "The bot",
 		memory: "Memory",
 		always: "Always known",
 		alwaysWhy: "The bot knows this in every thread.",

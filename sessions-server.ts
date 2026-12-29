@@ -142,24 +142,28 @@ function threads(self: Self<PiRoamPrincipal>) {
 		return undefined;
 	};
 
+	const removed = async (project: WorkspaceId, session: SessionId, ctx: Asker): Promise<boolean> => {
+		const move = withTicks(await ctx.get(Workspace, { workspace: project }), "move");
+		if (move === undefined) return false;
+		// Pi Roam removes none that it is still making.
+		for (let tries = 0; tries < REMOVE_TRIES; tries++)
+			try {
+				await move.removeWorkspace({ workspace: session }, ctx);
+				return true;
+			} catch (error) {
+				if (ctx.abortSignal?.aborted) throw error;
+				await new Promise((settled) => setTimeout(settled, REMOVE_RETRY_MS));
+			}
+		return false;
+	};
 	/** Removes the chat of a start that nothing was said in, and forgets the start. */
 	const undo = async ({ request, session, bot, title }: Row, ctx: Asker): Promise<void> => {
 		const project = homes.value.find((home) => home.bot === bot)?.project;
 		const made = session ?? (project === undefined ? undefined : await leftBehind(project, title, ctx));
-		if (made !== undefined && project !== undefined) {
-			const move = withTicks(await ctx.get(Workspace, { workspace: project }), "move");
-			// Pi Roam removes none that it is still making.
-			for (let tries = 1; ; tries++)
-				try {
-					await move?.removeWorkspace({ workspace: made }, ctx);
-					break;
-				} catch (error) {
-					if (ctx.abortSignal?.aborted) throw error;
-					if (tries === REMOVE_TRIES) break;
-					await new Promise((settled) => setTimeout(settled, REMOVE_RETRY_MS));
-				}
-		}
-		await store.drop({ request }, ctx);
+		if (made === undefined || project === undefined || (await removed(project, made, ctx)))
+			await store.drop({ request }, ctx);
+		// It stays, empty: a thread like any other, for its person to archive.
+		else await store.change({ request, session: made, done: true }, ctx);
 	};
 	/** Ends a start that nothing can come of any more; the thread where it is archived, as the list shows it then. */
 	const ended = async (row: Row, ctx: Asker): Promise<Started | undefined> => {

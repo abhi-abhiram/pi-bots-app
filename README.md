@@ -23,7 +23,7 @@ A [Pi Roam](https://pi.dev) plugin for bots of your own. A bot is one chat that 
 - **A start that was cut off** goes on by itself: yours while this Pi is open in your browser, the bot's when its chat runs
   again. It starts no second thread. Where you stop the bot while it starts one, or the thread or the main chat is
   archived or deleted meanwhile, the start ends, and its chat goes where nothing was said in it; one that Pi Roam doesn't
-  let go stays, empty.
+  let go stays in the list, empty.
 - **A bot from before** may have instructions of its own that tell it to use subagents for long work. The tool tells it to
   start a thread all the same; if it keeps using subagents, tell it to change those instructions.
 - **Memory**: what the bot always knows, its notes and its latest saves. Edit or forget a note, or undo a save.

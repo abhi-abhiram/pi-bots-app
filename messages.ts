@@ -18,8 +18,12 @@ export const messages = botsPlugin.messages({
 		toProjectWhy: (bot: string) =>
 			`${bot} gets a project of its own in “Bots”, where its threads are chats like any other. The chat moves there with all it has.`,
 		losesNothing: "It loses nothing by moving.",
-		loses: "In its own project it no longer has:",
+		loses: "In its own project it no longer has, or is no longer open to:",
 		losesUnseen: (count: number) => (count === 1 ? "1 thing you can't see" : `${count} things you can't see`),
+		losesUses: (count: number) =>
+			count === 1
+				? "1 role or invite of a group of its old place"
+				: `${count} roles or invites of groups of its old place`,
 		move: "Move",
 		moveAnyway: "Move anyway",
 		notMovable: "You may not move this chat",

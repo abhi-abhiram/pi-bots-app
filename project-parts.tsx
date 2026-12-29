@@ -74,9 +74,9 @@ function MoveDialog({ held, session, close }: MoveProps) {
 			current = false;
 		};
 	}, [held, overlap, session]);
-	const loses = losses !== undefined && losses.names.length + losses.unseen > 0;
+	const loses = losses !== undefined && losses.names.length + losses.unseen + losses.uses > 0;
 	const move = async () => {
-		const done = await action.run((ctx) => held.plain.toProject({ session, anyway: loses }, ctx));
+		const done = await action.run((ctx) => held.plain.toProject({ session, accepts: losses ?? null }, ctx));
 		if (done.kind !== "done") return;
 		// It came to lose something since this was opened: named before it moves.
 		if (done.value.kind === "loses") setLosses(done.value);
@@ -103,6 +103,7 @@ function MoveDialog({ held, session, close }: MoveProps) {
 												<li key={name}>{name}</li>
 											))}
 											{losses.unseen > 0 && <li>{t("losesUnseen", losses.unseen)}</li>}
+											{losses.uses > 0 && <li>{t("losesUses", losses.uses)}</li>}
 										</ul>
 									</div>
 								)}

@@ -180,7 +180,7 @@ export default defineFacet((host) => {
 					return { session };
 				},
 				losses: ({ session }, ctx) => homes.losses(botOf(session), session, ctx),
-				toProject: ({ session, anyway }, ctx) => homes.move(botOf(session), session, anyway, ctx),
+				toProject: ({ session, accepts }, ctx) => homes.move(botOf(session), session, accepts, ctx),
 				startThread: async ({ session, text, request }, ctx) => {
 					// Adding an agent is a change of the session's agents: Configure, beside Send for the message.
 					const { person, name } = await asker(session, ["send", "configure"], ctx);

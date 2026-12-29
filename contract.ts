@@ -38,8 +38,11 @@ export type Seen = Static<typeof Seen>;
 export const Bot = obj({ id: BotId, session: SessionId });
 export type Bot = Static<typeof Bot>;
 
-/** What a chat loses in a project of its own: by name, and how much more it is that this person may not see. */
-const LOSSES = { names: arr(str()), unseen: int({ min: 0 }) };
+/**
+ * What a chat loses in a project of its own: things and people by name, how much more it is that this person may not
+ * see, and how many roles and invites of its old places' groups go.
+ */
+const LOSSES = { names: arr(str()), unseen: int({ min: 0 }), uses: int({ min: 0 }) };
 export const Losses = obj(LOSSES);
 export type Losses = Static<typeof Losses>;
 export const ToProject = union([
@@ -85,10 +88,10 @@ export const Bots = botsPlugin.remote("bots", {
 		/** What a bot's chat would lose by `toProject`; nothing is made or stored. */
 		losses: method(obj({ session: SessionId }), Losses),
 		/**
-		 * Moves a bot's chat into a project of its own. Where the chat would lose something, it is named and nothing is made,
-		 * stored or moved, unless `anyway`.
+		 * Moves a bot's chat into a project of its own. Where the chat would lose more than `accepts`, that is named and nothing
+		 * is made, stored or moved.
 		 */
-		toProject: method(obj({ session: SessionId, anyway: bool() }), ToProject),
+		toProject: method(obj({ session: SessionId, accepts: union([Losses, nul()]) }), ToProject),
 		/** Starts a thread from what the person typed, whatever the bot's main chat is doing. */
 		startThread: method(
 			obj({ session: SessionId, text: ThreadText, request: RequestKey }),

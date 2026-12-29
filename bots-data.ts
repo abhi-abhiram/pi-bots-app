@@ -3,7 +3,7 @@ import type { SessionId } from "@earendil-works/pi-roam/v1";
 import { type Held, type Hold, useHeld } from "@earendil-works/pi-roam/v1/web";
 import { type Bot, Bots } from "./contract.ts";
 
-const READ = ["bots"] as const;
+const READ = ["bots", "seen"] as const;
 export type BotsHeld = Held<typeof Bots, typeof READ>;
 
 export const useBots = (): Hold<typeof Bots, typeof READ> => useHeld(Bots, {}, READ);

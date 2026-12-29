@@ -1,5 +1,5 @@
 // The bots: each a folder of the bots' repository and one session, its chat, which goes on for good. Owners only, as a
-// bot's memory is about its person. A chat is cut into topics, which its session's worker writes and lists.
+// bot's memory is about its person. Its threads are in `threads-contract.ts`.
 import {
 	arr,
 	bool,
@@ -8,15 +8,15 @@ import {
 	nul,
 	obj,
 	Server,
-	Session,
 	SessionId,
 	type Static,
 	str,
 	union,
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
-import { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { ConversationKey, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { botsPlugin } from "./plugin.ts";
+import { ThreadText } from "./threads-contract.ts";
 
 /** The dialog that names a new bot. */
 export const NewBotRoute = botsPlugin.modalRoute("new");
@@ -26,6 +26,10 @@ export const BOT_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const BotId = str({ pattern: BOT_ID.source });
 /** A note's path in the memory folder. */
 const NoteName = str({ pattern: "^(archive/)?[A-Za-z0-9][A-Za-z0-9_-]*\\.md$", max: 120 });
+
+/** When the person last looked at a thread. */
+export const Seen = obj({ conversation: ConversationKey, session: SessionId, at: int({ min: 0 }) });
+export type Seen = Static<typeof Seen>;
 
 /** A bot's name is its session's. */
 export const Bot = obj({ id: BotId, session: SessionId });
@@ -50,7 +54,7 @@ export const Bots = botsPlugin.remote("bots", {
 	params: {},
 	hostAddress: () => Server(),
 	admission: obj({}),
-	state: { bots: arr(Bot) },
+	state: { bots: arr(Bot), seen: arr(Seen) },
 	methods: {
 		/** Makes a bot, its chat below `place`. A folder of that name with no live chat is taken, with its memory. */
 		make: method(
@@ -61,6 +65,14 @@ export const Bots = botsPlugin.remote("bots", {
 			}),
 			obj({ session: SessionId }),
 		),
+		/** Starts a thread from what the person typed, whatever the bot's main chat is doing. */
+		startThread: method(
+			obj({ session: SessionId, text: ThreadText }),
+			obj({ conversation: ConversationKey, title: str() }),
+		),
+		/** A thread's newest answer in a line; empty while it has none. */
+		threadResult: method(obj({ session: SessionId, conversation: ConversationKey }), str()),
+		see: method(Seen),
 		memory: method(obj({ bot: BotId }), Memory),
 		/** Replaces the text of the index or a note; refused when it is no longer `was`: the bot changed it meanwhile. */
 		write: method(obj({ bot: BotId, note: NoteName, was: str({ max: 100_000 }), text: str({ max: 100_000 }) })),
@@ -70,29 +82,7 @@ export const Bots = botsPlugin.remote("bots", {
 	},
 });
 
-/** A topic as it is listed: `id` the entry that began it, `entry` the message to show, `at` when it began. */
-export const Topic = obj({ id: int(), title: str(), line: str(), entry: int(), at: int(), current: bool() });
-export type Topic = Static<typeof Topic>;
-
-/** The topics of a session's main conversation, on its worker. */
-export const Topics = botsPlugin.remote("topics", {
-	version: 1,
-	params: { session: SessionId },
-	hostAddress: ({ session }) => Session({ session }),
-	admission: obj({}),
-	methods: {
-		/** The topics something was said in, the newest first; with a query, those it occurs in, at its first place. */
-		list: method(obj({ query: str({ max: 200 }) }), arr(Topic)),
-		/** Begins a topic: the bot no longer sees what is above. Nothing where the current one is still empty. */
-		fresh: method(),
-		/** Takes the newest topic back while nothing was said in it: the bot reads the one before it again. */
-		back: method(),
-		/** Begins a topic with what was said in an earlier one. */
-		again: method(obj({ topic: int() })),
-	},
-	ticks: { read: { gives: ["list"] }, send: { gives: ["fresh", "back", "again"] } },
-});
-
+// Marks in chats from before threads worked beside the chat: still drawn, no longer written.
 /** Begins a topic; `from` is the title of the earlier one it goes on with. */
 export const TopicEntry = botsPlugin.entry<{ from: string | null }>("topic");
 /** Takes topic `topic`, still empty, back: the one before it goes on. */

@@ -3,12 +3,28 @@
 import { Button, Heading, Stack, Text, TextArea } from "@earendil-works/elanor-react";
 import type { Context } from "@earendil-works/pi-roam/v1";
 import { ErrorLine, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
-import type { SidePartProps } from "@earendil-works/pi-roam/v1/web/transcript";
+import {
+	type ComposerButtonProps,
+	type SidePartProps,
+	useSessionSide,
+} from "@earendil-works/pi-roam/v1/web/transcript";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import styles from "./bots.module.css";
 import { type BotsHeld, useBotOf } from "./bots-data.ts";
 import { type Bot, INDEX, type Memory, type Note } from "./contract.ts";
 import { messages } from "./messages.ts";
+import { MemoryPane } from "./panes.ts";
+
+export function MemoryButton({ where: { session } }: ComposerButtonProps) {
+	const { t } = useMessages(messages);
+	const side = useSessionSide();
+	if (useBotOf(session) === undefined || side === undefined) return null;
+	return (
+		<Button hierarchy="tertiary" onClick={() => side.open(MemoryPane)}>
+			{t("memory")}
+		</Button>
+	);
+}
 
 export function MemoryView({ session }: SidePartProps<undefined>) {
 	const { t } = useMessages(messages);

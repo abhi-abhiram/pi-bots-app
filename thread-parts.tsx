@@ -1,0 +1,189 @@
+// A bot's threads on the page: Start thread in its composer, a thread's card in the main chat, and the marks older chats
+// have. A thread itself is shown by the subagents plugin's pane.
+import { Button, Card, Composer, Marker, Text } from "@earendil-works/elanor-react";
+import type { SessionId } from "@earendil-works/pi-roam/v1";
+import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { ErrorLine, RestartAltIcon, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { useMainConversation } from "@earendil-works/pi-roam/v1/web/sessions";
+import {
+	type ComposerButtonProps,
+	type EntryRendererProps,
+	useOpenConversation,
+} from "@earendil-works/pi-roam/v1/web/transcript";
+import { useEffect, useState } from "react";
+import styles from "./bots.module.css";
+import { type BotsHeld, useBotOf } from "./bots-data.ts";
+import { messages } from "./messages.ts";
+import { type Thread, useThreads } from "./threads-data.ts";
+
+/** What the composer holds: words, and chips of which a paste and a quote are text too. */
+type Piece = string | { readonly id: string; readonly label: string; readonly kind?: string; readonly text?: string };
+
+/** The words in `pieces`; none where a file or a mention is among them, which a thread can't start with. */
+function wordsOf(pieces: readonly Piece[]): string | undefined {
+	const words: string[] = [];
+	for (const piece of pieces) {
+		if (typeof piece === "string") words.push(piece);
+		else if (piece.text === undefined) return undefined;
+		else if (piece.kind === "quote") words.push(`\n\n${piece.text.replace(/^/gm, "> ")}\n\n`);
+		else words.push(piece.text);
+	}
+	return words.join("").trim();
+}
+
+/** Beside Send in a bot's main chat. In a thread's composer, which shows while the thread does, it marks it seen. */
+export function StartThreadButton({ where: { session, conversation } }: ComposerButtonProps) {
+	const bot = useBotOf(session);
+	if (bot === undefined || session === undefined || conversation === undefined) return null;
+	return <InBot held={bot.held} session={session} conversation={conversation} />;
+}
+
+type InBotProps = {
+	readonly held: BotsHeld;
+	readonly session: SessionId;
+	readonly conversation: ConversationKey;
+};
+
+function InBot(props: InBotProps) {
+	const main = useMainConversation(props.session);
+	if (main.kind !== "ready") return null;
+	return main.main === props.conversation ? <Start {...props} /> : <MarkSeen {...props} />;
+}
+
+function Start({ held, session }: InBotProps) {
+	const { t } = useMessages(messages);
+	const action = useAction(held);
+	const actions = Composer.useActions();
+	const { empty } = Composer.useStatus();
+	const [plain, setPlain] = useState(true);
+	const start = async () => {
+		const value = actions.getValue();
+		const text = wordsOf(value as readonly Piece[]);
+		setPlain(text !== undefined);
+		if (!text) return;
+		const result = await action.run((ctx) => held.plain.startThread({ session, text }, ctx));
+		// Refused, or typed on meanwhile: the words stay.
+		if (result.kind !== "done" || actions.getValue() !== value) return;
+		const end = value.reduce((length, piece) => length + (typeof piece === "string" ? piece.length : 1), 0);
+		actions.insert("", { at: { start: 0, end } });
+		actions.clearHistory();
+		actions.focus();
+	};
+	return (
+		<>
+			<ErrorLine text={plain ? action.error : t("threadPlain")} />
+			<Button hierarchy="secondary" disabled={empty} pending={action.pending} onClick={start}>
+				{t("startThread")}
+			</Button>
+		</>
+	);
+}
+
+function MarkSeen({ held, session, conversation }: InBotProps) {
+	const { overlap } = useAction(held);
+	const thread = useThreads(session)?.find((each) => each.conversation === conversation);
+	const at = thread?.state === "new" ? thread.at : undefined;
+	useEffect(() => {
+		if (at === undefined) return;
+		const see = () => {
+			if (document.visibilityState === "visible")
+				void overlap((ctx) => held.plain.see({ session, conversation, at }, ctx));
+		};
+		see();
+		document.addEventListener("visibilitychange", see);
+		return () => document.removeEventListener("visibilitychange", see);
+	}, [at, held, overlap, session, conversation]);
+	return null;
+}
+
+const STATES = {
+	working: "working",
+	new: "newResult",
+	done: "done",
+	failed: "failed",
+	stopped: "stopped",
+} as const satisfies Record<Thread["state"], string>;
+
+export function ThreadCard({ entry, session }: EntryRendererProps<{ conversation: ConversationKey; title: string }>) {
+	const { t } = useMessages(messages);
+	const { conversation, title } = entry.data;
+	const open = useOpenConversation();
+	const bot = useBotOf(session);
+	const threads = useThreads(session);
+	const thread = threads?.find((each) => each.conversation === conversation);
+	const result = useResult(bot?.held, session, conversation, thread);
+	// Not among the threads though they are known: archived.
+	const state = threads === undefined ? "" : t(thread === undefined ? "putAway" : STATES[thread.state]);
+	return (
+		<Card
+			className={styles.card}
+			render={
+				<button
+					type="button"
+					aria-label={t("openThread", title, state)}
+					disabled={open === undefined}
+					onClick={() => open?.(conversation)}
+				/>
+			}
+		>
+			<span className={styles.cardHead}>
+				<Text className={styles.title}>{title}</Text>
+				<Text className={thread?.state === "new" ? styles.fresh : styles.quiet}>{state}</Text>
+			</span>
+			<Text className={styles.quiet}>{thread?.state === "working" ? t("workingWhy") : result}</Text>
+		</Card>
+	);
+}
+
+/** The thread's newest answer in a line, read again after each. */
+function useResult(
+	held: BotsHeld | undefined,
+	session: SessionId,
+	conversation: ConversationKey,
+	thread: Thread | undefined,
+): string {
+	const { overlap } = useAction(held);
+	const [result, setResult] = useState("");
+	const working = thread?.state === "working";
+	const at = thread?.at;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `at`: read again after each answer.
+	useEffect(() => {
+		if (held === undefined || working) return;
+		let current = true;
+		void overlap(async (ctx) => {
+			const line = await held.plain.threadResult({ session, conversation }, ctx);
+			if (current) setResult(line);
+		});
+		return () => {
+			current = false;
+		};
+	}, [held, overlap, session, conversation, working, at]);
+	return result;
+}
+
+/** Nothing: the thread's card shows its answer. */
+export function ResultMark() {
+	return null;
+}
+
+export function TopicMark({ entry }: EntryRendererProps<{ from: string | null }>) {
+	const { t } = useMessages(messages);
+	const { from } = entry.data;
+	return (
+		<Marker.Root>
+			<Marker.Label>
+				<RestartAltIcon />
+				{from === null ? t("newTopic") : t("topicFrom", from)}
+			</Marker.Label>
+		</Marker.Root>
+	);
+}
+
+export function TakenBackMark() {
+	const { t } = useMessages(messages);
+	return (
+		<Marker.Root placement="start">
+			<Marker.Label>{t("takenBack")}</Marker.Label>
+		</Marker.Root>
+	);
+}

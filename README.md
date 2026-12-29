@@ -16,8 +16,9 @@ A [Pi Roam](https://pi.dev) plugin for bots of your own. A bot is one chat that 
 - **All threads**, from there or from Threads in the chat: every thread, the newest first, to archive or bring back, and a
   search of their titles and of what was said in them.
 - **Move a topic to a thread**: tell the bot, such as "move the Lisbon trip to a thread". The thread starts with those
-  messages word for word (at most 40,000 characters, the oldest left out and kept in the chat) and the bot's note, and
-  waits for you. You still see them in the chat; the bot no longer has them there. Undo gives them back.
+  messages word for word, with their files and images, what other agents and threads reported included, and the bot's
+  note, and waits for you. At most 40,000 characters go along, an image counting for 6,000; the oldest beyond that stay
+  in the chat. You still see them all in the chat; the bot no longer has them there. Undo gives them back.
 - The bot can start threads too. Those show in the chat as Pi Roam's own subagents do, and their report gets an answer.
 - **Memory**: what the bot always knows, its notes and its latest saves. Edit or forget a note, or undo a save.
 
@@ -28,7 +29,9 @@ shows at its next step, that of a moved topic once it has answered; the sidebar 
 
 A moved topic is never deleted: its messages stay in the transcript, and an entry with Durable's context `edits` leaves
 them out of what the model reads (`thread-move.ts`). It lands once the chat is quiet, neither answering nor writing a
-summary. Undo puts each message back in its place; those a summary has replaced since come back as text. A summary from
+summary. A question moved with its answer
+takes the tool calls and results between them out of the chat too; the thread gets none of these, only the bot's note on
+them. A question whose answer stays leaves a line in its place. Undo puts each message back in its place; those a summary has replaced since come back as text. A summary from
 before the move may still mention the topic. The next request after a move or its undo reads the chat uncached from there.
 
 Chats from before have marks where they were cut into topics ("New thread"). They and all messages stay as they were.

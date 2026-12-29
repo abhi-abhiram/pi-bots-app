@@ -15,20 +15,19 @@ import {
 import { CommandScopeProvider, type ModalRouteProps, useOverlayCommandScope } from "@earendil-works/pi-roam/v1/web/kit";
 import { useEffect, useMemo, useRef, useState } from "react";
 import styles from "./bots.module.css";
-import { type BotsHeld, projectOf, useBots } from "./bots-data.ts";
+import { type BotProjects, type BotsHeld, useBots } from "./bots-data.ts";
 import type { Bot } from "./contract.ts";
 import { Face } from "./face.tsx";
 import { MemoryParts } from "./memory-parts.tsx";
 import { messages } from "./messages.ts";
 
 /** The panel's frame: a dialog on a desktop, a sheet on a phone. */
-export function BotPanel({ route, close }: ModalRouteProps<string | undefined>) {
+export function BotPanel({ route, close }: ModalRouteProps<string>) {
 	const { t } = useMessages(messages);
 	const narrow = useNarrowViewport();
 	const scope = useOverlayCommandScope();
 	const answer = useBots();
-	const bot =
-		answer.kind === "ready" ? (answer.bots.find(({ id }) => id === route.value) ?? answer.bots[0]) : undefined;
+	const bot = answer.kind === "ready" ? answer.bots.find(({ id }) => id === route.value) : undefined;
 	const Frame = narrow ? Drawer : Modal;
 	return (
 		<Frame.Root open onOpenChange={(open: boolean) => !open && close()}>
@@ -50,11 +49,9 @@ export function BotPanel({ route, close }: ModalRouteProps<string | undefined>) 
 							<div className={styles.body}>
 								{answer.kind === "failed" && <ErrorLine text={answer.error} />}
 								{answer.kind === "unavailable" && <Text>{t("ownersOnly")}</Text>}
-								{answer.kind === "ready" && bot === undefined && (
-									<Text>{t("noBots", "~/Developer/personal/pi-bots")}</Text>
-								)}
+								{answer.kind === "ready" && bot === undefined && <Text>{t("noBot")}</Text>}
 								{answer.kind === "ready" && bot !== undefined && (
-									<BotParts key={bot.id} bot={bot} bots={answer.bots} held={answer.held} />
+									<BotParts key={bot.id} bot={bot} {...answer} />
 								)}
 							</div>
 						</CommandScopeProvider>
@@ -65,20 +62,29 @@ export function BotPanel({ route, close }: ModalRouteProps<string | undefined>) 
 	);
 }
 
-type BotPartsProps = { readonly bot: Bot; readonly bots: readonly Bot[]; readonly held: BotsHeld };
+type BotPartsProps = {
+	readonly bot: Bot;
+	readonly bots: readonly Bot[];
+	readonly held: BotsHeld;
+	readonly projects: BotProjects;
+};
 
-function BotParts({ bot, bots, held }: BotPartsProps) {
+function BotParts({ bot, bots, held, projects }: BotPartsProps) {
 	const links = useLinks();
-	const project = projectOf(held, bot.id);
-	// Kept while it makes the other bots' projects, after this one's is there.
-	const [settingUp, setSettingUp] = useState(project === undefined);
-	const done = (made: WorkspaceId | undefined) => {
-		setSettingUp(false);
-		if (made !== undefined) links.open({ kind: "workspace", workspace: made });
+	// Where the projects are being made: kept while it makes the other bots', after this one's is there.
+	const [home, setHome] = useState<WorkspaceId>();
+	const done = (made: BotProjects) => {
+		setHome(undefined);
+		const project = made.get(bot.id);
+		if (project !== undefined) links.open({ kind: "workspace", workspace: project });
 	};
 	return (
 		<Stack gap="large" align="stretch">
-			{settingUp && <SetUp bots={bots} held={held} onDone={(made) => done(made.get(bot.id))} />}
+			{home !== undefined ? (
+				<MakeProjects home={home} bots={bots} held={held} projects={projects} onDone={done} />
+			) : (
+				!projects.has(bot.id) && <SetUp bots={bots} onHome={setHome} />
+			)}
 			<MemoryParts bot={bot} held={held} />
 		</Stack>
 	);
@@ -87,24 +93,17 @@ function BotParts({ bot, bots, held }: BotPartsProps) {
 const MAKES_PROJECT = { makes: Project } as const;
 const pathOf = ({ path }: RolePlaceRow): string => path.map(({ name }) => name).join(" › ");
 
-type SetUpProps = {
-	readonly bots: readonly Bot[];
-	readonly held: BotsHeld;
-	/** Given the projects made, by bot. */
-	readonly onDone: (made: ReadonlyMap<string, WorkspaceId>) => void;
-};
+type SetUpProps = { readonly bots: readonly Bot[]; readonly onHome: (home: WorkspaceId) => void };
 
-/** Makes a place for the bots' chats, in one the person picks: a project of all, and in it one for each bot. */
-function SetUp({ bots, held, onDone }: SetUpProps) {
+/** Makes a place for the bots' chats, in one the person picks: a project of all, for one of each bot (`MakeProjects`). */
+function SetUp({ bots, onHome }: SetUpProps) {
 	const { t } = useMessages(messages);
 	const places = useRolePlaces(PI_WORKSPACE, MAKES_PROJECT);
 	const [picked, setPicked] = useState<WorkspaceId>();
-	const [home, setHome] = useState<WorkspaceId>();
 	const rows = useMemo(
 		() => (places.kind === "ready" ? [...places.rows].sort((a, b) => pathOf(a).localeCompare(pathOf(b))) : []),
 		[places],
 	);
-	if (home !== undefined) return <MakeProjects home={home} bots={bots} held={held} onDone={onDone} />;
 	if (places.kind === "loading") return null;
 	// Their own space rather than the whole Pi, where everyone would see the bots' chats.
 	const place = picked ?? (rows.find(({ path }) => path.length > 1) ?? rows[0])?.workspace;
@@ -128,7 +127,7 @@ function SetUp({ bots, held, onDone }: SetUpProps) {
 							))}
 						</select>
 					</label>
-					<MakeHome key={place} place={place} folder={bots[0]?.folder ?? ""} onMade={setHome} />
+					<MakeHome key={place} place={place} folder={bots[0]?.folder ?? ""} onMade={onHome} />
 				</>
 			)}
 		</Stack>
@@ -178,17 +177,23 @@ function MakeHome({ place, folder, onMade }: MakeHomeProps) {
 	);
 }
 
+type MakeProjectsProps = Omit<BotPartsProps, "bot"> & {
+	readonly home: WorkspaceId;
+	/** Given every bot's project. */
+	readonly onDone: (made: BotProjects) => void;
+};
+
 /** Makes each bot's project as soon as the place for them is there, and again on a press where that failed. */
-function MakeProjects({ home, bots, held, onDone }: SetUpProps & { readonly home: WorkspaceId }) {
+function MakeProjects({ home, bots, held, projects, onDone }: MakeProjectsProps) {
 	const { t } = useMessages(messages);
 	const project = useProjects(home);
 	const { run, pending, error } = useAction();
 	const make = () =>
 		run(async (ctx) => {
 			if (project === undefined) return;
-			const made = new Map<string, WorkspaceId>();
+			const made = new Map(projects);
 			for (const { id, name, folder } of bots) {
-				if (projectOf(held, id) !== undefined) continue;
+				if (made.has(id)) continue;
 				const workspace = await project(name, folder, ctx);
 				await held.plain.setProject({ bot: id, project: workspace }, ctx);
 				made.set(id, workspace);

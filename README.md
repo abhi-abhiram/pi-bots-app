@@ -9,6 +9,7 @@ memory, as the `pi-bots` repository lays them out.
   chat with, its notes and its latest saves. Edit or forget a note, or undo a save.
 - **Setup**: the first press on a bot offers to make a project, Bots, in a place you pick, and in it one for each bot. The
   sidebar lists these too, as any project; fold Bots to put them away. Projects of those names already there are taken.
+  A bot whose project was archived or deleted is set up again the same way.
 
 Only the Pi's owners see the bots and their memory. Whoever may read a bot's project may read its chats.
 

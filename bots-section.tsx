@@ -14,7 +14,7 @@ import { type CodingRailSection, type RailRow, RailRowView } from "@earendil-wor
 import { useModalRouteHref, useRoute } from "@earendil-works/pi-roam/v1/web/kit";
 import { type ComponentProps, useId, useState } from "react";
 import styles from "./bots.module.css";
-import { projectOf, useBots } from "./bots-data.ts";
+import { useBots } from "./bots-data.ts";
 import { type Bot, BotPanelRoute, Chats } from "./contract.ts";
 import { Face } from "./face.tsx";
 import { messages } from "./messages.ts";
@@ -40,7 +40,7 @@ function BotsSection({ model }: SectionProps) {
 				</SideNavigation.GroupLabel>
 				<SideNavigation.List>
 					{answer.bots.map((bot) => (
-						<BotItem key={bot.id} bot={bot} project={projectOf(answer.held, bot.id)} model={model} />
+						<BotItem key={bot.id} bot={bot} project={answer.projects.get(bot.id)} model={model} />
 					))}
 				</SideNavigation.List>
 			</SideNavigation.Group>

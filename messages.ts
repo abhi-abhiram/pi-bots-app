@@ -7,7 +7,7 @@ export const messages = botsPlugin.messages({
 		openMemory: (bot: string) => `${bot}'s memory`,
 		more: "Show more",
 		memoryOf: (bot: string) => `${bot}'s memory`,
-		noBots: (folder: string) => `No bots found in ${folder}.`,
+		noBot: "There is no such bot.",
 		ownersOnly: "Only this Pi's owner can open the bots",
 		setUpTitle: "Set up your bots",
 		setUpWhy: "This makes a Bots folder with a project for each bot, where its chats are kept.",

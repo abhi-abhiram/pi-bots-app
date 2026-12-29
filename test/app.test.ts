@@ -1,12 +1,13 @@
-// The bots in the coding app in a real browser: a bot set up and chatted with, and its memory edited, forgotten and brought back. Set
-// `SHOTS` to a folder to keep screenshots.
+// The bots in the coding app in a real browser: a bot set up and chatted with, its memory edited and
+// brought back, and its project made again once archived. Set `SHOTS` to a folder to keep screenshots.
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { cp, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { BACKGROUND_CONTEXT as context, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, Workspace, type WorkspaceId, withTicks } from "@earendil-works/pi-roam/v1";
 import { openPage, owner, TEST_MODEL_PROVIDER, testModelProvider } from "@earendil-works/pi-roam/v1/testing";
 import { botsRepository } from "./bots-folder.ts";
 
@@ -100,6 +101,22 @@ it("sets a bot up, chats with it, and changes what it remembers", async () => {
 		await shows("Green tea.");
 		assert.equal(await readFile(join(repository, "pi", "memory", "tea.md"), "utf8"), "Green tea.\n");
 
+		// A draft keeps the text it began from, however often the memory is read again before it is saved.
+		await press("Edit tea");
+		await browser.evaluate(`document.querySelector("[role=dialog] textarea").focus()`);
+		const escapeKey = { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 };
+		await browser.call("Input.dispatchKeyEvent", { type: "keyDown", ...escapeKey });
+		await browser.call("Input.insertText", { text: "Mint. " });
+		const memory = join(repository, "pi", "memory");
+		await writeFile(join(memory, "tea.md"), "The bot's tea.\n");
+		execFileSync(join(repository, "bin", "memory"), ["save", "Tea by the bot"], { cwd: memory });
+		await press("Undo: Runs moved to Sunday");
+		await shows("Tea by the bot");
+		await press("Save");
+		await shows("The bot changed this meanwhile");
+		assert.equal(await readFile(join(memory, "tea.md"), "utf8"), "The bot's tea.\n");
+		await press("Cancel");
+
 		await browser.size({ width: 390, height: 844, phone: true });
 		assert.equal(await browser.evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
 		await browser.wait(`(() => {
@@ -115,6 +132,28 @@ it("sets a bot up, chats with it, and changes what it remembers", async () => {
 		);
 		await new Promise((settled) => setTimeout(settled, 600));
 		await shot("sidebar-phone");
+
+		// Its project archived, a bot is set up again rather than linked to a place that is gone.
+		await browser.size({ width: 1200, height: 780, phone: false });
+		await page.open("/?app=pi.coding.app");
+		// The first "Pi" of the page is the bot's; its project's link is `/at/w/<project>`.
+		const pi = `[...document.querySelectorAll("nav a")].find((e) => e.innerText === "Pi")?.getAttribute("href")`;
+		await browser.wait(`${pi} !== undefined`);
+		const before = await browser.evaluate<string>(pi);
+		const project = new URL(before, page.origin).pathname.split("/").at(-1) as WorkspaceId;
+		await (await page.server.client(by, context)).root(async (ctx) => {
+			const info = (await ctx.get(Workspace, { workspace: project })).info.value;
+			assert.ok(info.present && info.parent);
+			const move = withTicks(await ctx.get(Workspace, { workspace: info.parent }), "move")!;
+			await move.archiveWorkspace({ workspace: project, archived: true }, ctx);
+		}, context);
+		await browser.wait(`!${pi}.includes("${project}")`);
+		const panel = await browser.evaluate<string>(pi);
+		await press("Pi");
+		await shows("Set up your bots");
+		await press("Set up");
+		await browser.wait(`document.querySelector("[role=dialog]") === null`);
+		await browser.wait(`${pi} !== ${JSON.stringify(panel)} && !${pi}.includes("${project}")`);
 	} finally {
 		await page.close(context);
 		await rm(copy, { recursive: true, force: true });

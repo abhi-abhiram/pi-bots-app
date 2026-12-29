@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "abhi.bots-old-chat",
+	"version": "0.0.1",
+	"title": "Old chat",
+	"description": "For the tests: writes what the Bots plugin wrote when a chat was cut into topics."
+}

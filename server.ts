@@ -1,24 +1,37 @@
-// The bots on the server, for the Pi's owners: which there are, making one, and their memory.
+// The bots on the server, for the Pi's owners: which there are, making one, their threads and their memory.
 import {
 	arr,
+	type Context,
 	defineFacet,
+	forbidden,
+	int,
 	invalid,
 	MyMarks,
 	method,
 	obj,
-	type SessionId,
+	PersonId,
+	SessionId,
 	sessionOf,
 	str,
 	Workspace,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
-import { admitOwner, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
-import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import {
+	admitOwner,
+	callerKey,
+	OneThing,
+	ServerRuntime,
+	SessionAccess,
+	Things,
+} from "@earendil-works/pi-roam/v1/server";
+import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { BOT_ID, Bots } from "./contract.ts";
 import { forgetNote, makeFolder, readMemory, undoSave, writeNote } from "./folder.ts";
 import { messages } from "./messages.ts";
 import { botsPlugin } from "./plugin.ts";
+import { oneLine, ThreadStarter } from "./threads-contract.ts";
 
 /** As stored: a change here needs a new version of the document, so it stays apart from the contract's. */
 const StoredBots = arr(obj({ id: str(), session: str<SessionId>() }));
@@ -31,11 +44,28 @@ const Stored = botsPlugin.document("bots", {
 	initial: () => ({ bots: [] }),
 });
 
+const SeenRow = obj({ person: PersonId, session: SessionId, conversation: ConversationKey, at: int({ min: 0 }) });
+/** The most threads kept as seen, over all bots and owners: the newest. */
+const SEEN_MAX = 500;
+
+const StoredSeen = botsPlugin.document("threads-seen", {
+	version: 1,
+	schema: obj({ seen: arr(SeenRow) }),
+	persist: true,
+	checkpointWhen: () => true,
+	initial: () => ({ seen: [] }),
+});
+
 /** Each bot's session. Server only; it checks no caller. */
 const BotStore = botsPlugin.local("bot-store", {
 	version: 1,
 	params: {},
-	members: { bots: StoredBots, set: method(obj({ id: str(), session: str<SessionId>() })) },
+	members: {
+		bots: StoredBots,
+		seen: arr(SeenRow),
+		set: method(obj({ id: str(), session: str<SessionId>() })),
+		see: method(SeenRow),
+	},
 });
 
 /**
@@ -47,11 +77,26 @@ const PINNED = "pi.coding.pinned";
 export default defineFacet((host) => {
 	host.serve(BotStore, (_params, self) => {
 		const stored = self.document(Stored);
+		const seen = self.document(StoredSeen);
 		return {
 			bots: self.derive([stored], ([{ bots }]) => bots),
+			seen: self.derive([seen], ([value]) => value.seen),
 			set: async (bot, ctx) => {
 				await stored.change((draft) => {
 					draft.bots = [...draft.bots.filter(({ id }) => id !== bot.id), bot];
+				}, ctx);
+				return null;
+			},
+			see: async (row, ctx) => {
+				await seen.change((draft) => {
+					const known = draft.seen.find(
+						(each) =>
+							each.person === row.person &&
+							each.session === row.session &&
+							each.conversation === row.conversation,
+					);
+					if (known !== undefined) known.at = Math.max(known.at, row.at);
+					else draft.seen = [...draft.seen, row].slice(-SEEN_MAX);
 				}, ctx);
 				return null;
 			},
@@ -59,8 +104,22 @@ export default defineFacet((host) => {
 	});
 	host.serve(
 		Bots,
-		(_params, _principal, _admitted, self) => {
+		(_params, principal, _admitted, self) => {
 			const store = self.get(BotStore, {});
+			const runtime = self.registry(ServerRuntime);
+			/** The person asking, who holds `ticks` on the agents of `session`, a bot's chat; refused otherwise. */
+			const asker = async (session: SessionId, ticks: readonly string[], ctx: Context) => {
+				if (principal.kind !== "person" || !store.bots.value.some((bot) => bot.session === session))
+					throw forbidden("bots: that is no bot's chat");
+				const access = await runtime.value.host.root(
+					async (root) =>
+						(await root.get(SessionAccess, { session, callerKey: callerKey(principal) })).answer.value,
+					ctx,
+				);
+				if (!ticks.every((tick) => access?.ticks.includes(tick)))
+					throw forbidden("bots: not yours to do in this chat");
+				return principal;
+			};
 			const things = self.get(Things, {});
 			const device = self.get(OneThing, { kind: ThisDevice.name });
 			const done = async (change: Promise<void>): Promise<null> => {
@@ -69,6 +128,11 @@ export default defineFacet((host) => {
 			};
 			return {
 				bots: store.bots,
+				seen: self.derive([store.seen], ([rows]) =>
+					rows.flatMap(({ person, ...row }) =>
+						principal.kind === "person" && person === principal.person ? [row] : [],
+					),
+				),
 				make: async ({ name: typed, place, model }, ctx) => {
 					const name = typed.trim();
 					const id = name
@@ -102,6 +166,28 @@ export default defineFacet((host) => {
 					const marks = await ctx.get(MyMarks, {});
 					await marks.set({ workspace, row: workspace, mark: PINNED, value: true }, ctx);
 					return { session };
+				},
+				startThread: async ({ session, text, request }, ctx) => {
+					// Adding an agent is a change of the session's agents: Configure, beside Send for the message.
+					const { person, name } = await asker(session, ["send", "configure"], ctx);
+					return runtime.value.host.root(
+						async (root) =>
+							(await root.get(ThreadStarter, { session })).start({ text, request, person, name }, root),
+						ctx,
+					);
+				},
+				threadResult: async ({ session, conversation }, ctx) => {
+					await asker(session, ["read"], ctx);
+					const { answers } = await runtime.value.host.root(
+						async (root) =>
+							(await root.get(SessionControl, { session })).answer({ conversation, entries: 20 }, root),
+						ctx,
+					);
+					return oneLine(answers.at(-1)?.text ?? "", 200);
+				},
+				see: async (row, ctx) => {
+					const { person } = await asker(row.session, ["read"], ctx);
+					return store.see({ person, ...row }, ctx);
 				},
 				memory: ({ bot }) => readMemory(bot),
 				write: ({ bot, note, was, text }) => done(writeNote(bot, note, was, text)),

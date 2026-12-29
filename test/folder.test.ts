@@ -1,8 +1,10 @@
 // The bots' repository: making a bot's folder, and a person's changes to a memory, saved whole or not at all.
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { chmod, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
+import { promisify } from "node:util";
 import { forgetNote, makeFolder, readMemory, undoSave, writeNote } from "../folder.ts";
 import { botsRepository } from "./bots-folder.ts";
 
@@ -75,4 +77,19 @@ it("doesn't undo over what is not saved yet", async () => {
 	await writeFile(join(root, "sam", "memory", "tea.md"), "Being written.\n");
 	await assert.rejects(undoSave("sam", last!.commit), /not undone/);
 	assert.equal(await readFile(join(root, "sam", "memory", "tea.md"), "utf8"), "Being written.\n");
+});
+
+it("keeps both threads' notes when they save at once, though in one save", async () => {
+	const memory = join(root, "sam", "memory");
+	const save = (note: string) =>
+		promisify(execFile)(join(root, "bin", "memory"), ["save", note], { cwd: memory }).then(({ stdout }) => stdout);
+	for (let round = 0; round < 10; round++) {
+		await Promise.all(["tea", "running"].map((note) => writeFile(join(memory, `${note}.md`), `${note} ${round}\n`)));
+		const said = (await Promise.all(["tea", "running"].map(save))).sort();
+		assert.match(said[0]!, /^nothing to save/);
+		assert.match(said[1]!, /^saved /);
+	}
+	const { stdout } = await promisify(execFile)("git", ["show", "HEAD", "--format="], { cwd: memory });
+	assert.match(stdout, /\+tea 9/);
+	assert.match(stdout, /\+running 9/);
 });

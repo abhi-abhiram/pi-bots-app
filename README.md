@@ -1,26 +1,26 @@
 # Bots
 
-A [Pi Roam](https://pi.dev) plugin that puts your bots in the main interface. A bot is a folder with instructions and a
-memory, as the `pi-bots` repository lays them out.
+A [Pi Roam](https://pi.dev) plugin for bots of your own. A bot is one chat that goes on for good and a memory it keeps.
 
-- **Bots in the sidebar**: a bot opens a new chat with it, and its latest chats are listed below. They are ordinary
-  sessions. Every chat starts empty; the bot brings its memory.
-- **A bot's memory**: the brain beside its name opens a panel over whatever you are doing, with what the bot starts every
-  chat with, its notes and its latest saves. Edit or forget a note, or undo a save.
-- **Setup**: the first press on a bot offers to make a project, Bots, in a place you pick, and in it one for each bot. The
-  sidebar lists these too, as any project; fold Bots to put them away. Projects of those names already there are taken.
-  A bot whose project was archived or deleted is set up again the same way.
+- **New bot**: in the sidebar until you have one, and always in the command menu. You give it a name, and tell it in its
+  chat what you want from it. The chat is an ordinary session, pinned, so it is one row in the sidebar.
+- **New topic**: begins afresh in the same chat. The bot no longer sees what is above, but keeps its memory. Undo it while
+  nothing was said.
+- **Past topics**: lists and searches them. Pick one to go to it, or Continue to have the bot read it again and go on.
+- **Memory**: what the bot always knows, its notes and its latest saves. Edit or forget a note, or undo a save.
 
-Only the Pi's owners see the bots and their memory. Whoever may read a bot's project may read its chats.
+Undo and Continue give the bot the words of a topic, at most the last 40,000 characters, not the tools it used.
 
-The bots are read from `~/Developer/personal/pi-bots`, or the folder `PI_BOTS_FOLDER` names. Changes go through that
-repository's `bin/memory`, which checks and commits them as it does for the bots. An edit is refused when the bot
-changed the note meanwhile.
+Only the Pi's owners see the bots' memory, and a bot's chat is private.
+
+The bots' folders are in `~/Bots`, or the folder `PI_BOTS_FOLDER` names. Changes to a memory go through that repository's
+`bin/memory`, which checks and commits them as it does for the bots. An edit is refused when the bot changed the note
+meanwhile. A bot whose chat was archived or deleted is made again under the same name, with its memory.
 
 ## Develop
 
 ```sh
 npm install --ignore-scripts
 npm run check
-CHROMIUM_BIN=/usr/bin/chromium npm test   # needs pi-bots: the tests use its bin/memory
+CHROMIUM_BIN=/usr/bin/chromium npm test   # needs ~/Bots: the tests use its bin/memory
 ```

@@ -2,7 +2,7 @@
 import type { SessionId } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
-import { useBotOf } from "./bots-data.ts";
+import { useSeen } from "./bots-data.ts";
 
 export type Thread = {
 	readonly conversation: ConversationKey;
@@ -17,7 +17,7 @@ const READ = ["subagents"] as const;
 /** The threads not archived, the newest first; `undefined` while they load. */
 export function useThreads(session: SessionId): readonly Thread[] | undefined {
 	const agent = useSessionAgent(session, READ);
-	const seen = useBotOf(session)?.held.data.seen;
+	const seen = useSeen();
 	if (agent.kind !== "ready" || seen === undefined) return undefined;
 	return agent.held.data.subagents.rows.map(({ conversation, name, run, lastActivityAt: at }) => {
 		const looked = seen.find((each) => each.session === session && each.conversation === conversation)?.at ?? 0;

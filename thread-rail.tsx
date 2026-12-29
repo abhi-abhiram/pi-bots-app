@@ -1,5 +1,5 @@
-// The bots' threads in the sidebar, right below Pinned, where the bots are: a row of the coding app takes nothing below
-// it from another plugin.
+// The threads that ask for the person, in the sidebar right below Pinned, where the bots are: a row of the coding app
+// takes nothing below it from another plugin.
 import { SideNavigation } from "@earendil-works/elanor-react";
 import type { SessionId } from "@earendil-works/pi-roam/v1";
 import { CodingApp } from "@earendil-works/pi-roam/v1/coding";
@@ -10,11 +10,15 @@ import { useId } from "react";
 import styles from "./bots.module.css";
 import { useBots } from "./bots-data.ts";
 import { messages } from "./messages.ts";
+import { ThreadsPane } from "./panes.ts";
 import { botsPlugin } from "./plugin.ts";
-import { ThreadWorking } from "./thread-parts.tsx";
+import { ThreadState } from "./thread-parts.tsx";
 import { type Thread, useThreads } from "./threads-data.ts";
 
-const RECENT = 6;
+/** The most a bot lists here; the panel has all of them. */
+const LISTED = 5;
+/** The states that ask for the person: a result they have read asks for nothing. */
+const ASKING: readonly Thread["state"][] = ["working", "new", "failed"];
 
 function ThreadsSection() {
 	const hold = useBots();
@@ -31,8 +35,12 @@ function BotThreads({ session, name }: { readonly session: SessionId; readonly n
 	const { t } = useMessages(messages);
 	const label = useId();
 	const links = useLinks();
-	const threads = useThreads(session);
-	if (threads === undefined || threads.length === 0) return null;
+	const threads = useThreads(session)?.filter(({ state }) => ASKING.includes(state)) ?? [];
+	if (threads.length === 0) return null;
+	const target = { kind: "workspace", workspace: session } as const;
+	const beside = (...piece: readonly string[]) =>
+		links.href(target, { kind: "app", app: CodingApp, piece: ["~side", ...piece] });
+	const more = threads.length - LISTED;
 	return (
 		<SideNavigation.Root aria-labelledby={label}>
 			<SideNavigation.Group aria-labelledby={label} role="group">
@@ -40,18 +48,20 @@ function BotThreads({ session, name }: { readonly session: SessionId; readonly n
 					{t("threadsOf", name)}
 				</SideNavigation.GroupLabel>
 				<SideNavigation.List>
-					{threads.slice(0, RECENT).map(({ conversation, title, state }) => (
+					{threads.slice(0, LISTED).map(({ conversation, title, state }) => (
 						<SideNavigation.Item key={conversation}>
-							<SideNavigation.Link
-								href={links.href(
-									{ kind: "workspace", workspace: session },
-									{ kind: "app", app: CodingApp, piece: ["~side", SubagentPane.part, conversation] },
-								)}
-							>
+							<SideNavigation.Link href={beside(SubagentPane.part, conversation)}>
 								<span className={styles.railThread}>
 									<span className={styles.title}>{title}</span>
-									<State state={state} />
+									<ThreadState state={state} />
 								</span>
+							</SideNavigation.Link>
+						</SideNavigation.Item>
+					))}
+					{[...(more > 0 ? [t("moreThreads", more)] : []), t("allThreads")].map((words) => (
+						<SideNavigation.Item key={words}>
+							<SideNavigation.Link href={beside(ThreadsPane.part)}>
+								<span className={`${styles.railThread} ${styles.quiet}`}>{words}</span>
 							</SideNavigation.Link>
 						</SideNavigation.Item>
 					))}
@@ -59,13 +69,6 @@ function BotThreads({ session, name }: { readonly session: SessionId; readonly n
 			</SideNavigation.Group>
 		</SideNavigation.Root>
 	);
-}
-
-function State({ state }: { readonly state: Thread["state"] }) {
-	const { t } = useMessages(messages);
-	if (state === "done") return null;
-	if (state === "working") return <ThreadWorking />;
-	return <span className={state === "new" ? styles.fresh : styles.quiet}>{t(state === "new" ? "isNew" : state)}</span>;
 }
 
 /** Pinned is 10, the places 50. */

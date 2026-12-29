@@ -109,6 +109,11 @@ it("makes a bot, runs threads beside its chat, and changes what it remembers", a
 		const rail = (title: string, state: string) =>
 			`[...document.querySelectorAll("nav a")].some((e) => [e.innerText, ...[...e.querySelectorAll("[role=img]")].map((mark) => mark.ariaLabel)].join(" ").replace(/\\s+/g, " ").trim() === ${JSON.stringify(`${title} ${state}`.trim())})`;
 
+		// A thread that asks for nothing is not in the sidebar; with none left, neither is their group.
+		const unlisted = (title: string) =>
+			`![...document.querySelectorAll("nav a")].some((e) => e.innerText.includes(${JSON.stringify(title)}))`;
+		const noGroup = `!document.querySelector("nav").innerText.includes("Melina's threads")`;
+
 		// A thread runs to its end while the main chat works on its own answer.
 		await say("What is open from yesterday?");
 		await until(
@@ -128,17 +133,18 @@ it("makes a bot, runs threads beside its chat, and changes what it remembers", a
 		await shows("First.", 2);
 		await shot("new-result");
 
-		// Opened from its card beside the chat, it is seen; a reply is answered there, and the card follows.
+		// Opened from its card beside the chat, with what it knows from there, it is seen; a reply is answered there, and the card follows.
 		await press("Open thread “Tidy the reading list”: New result");
 		await until("both composers", `document.querySelectorAll("[contenteditable=true]").length === 2`);
-		await until("the thread seen", rail("Tidy the reading list", ""));
+		await until("the thread seen", unlisted("Tidy the reading list"));
 		assert.equal(await browser.evaluate(`${count("Start thread")}`), 1, "only the main chat starts threads");
+		await shows("Knows the chat's last message");
 		await shot("beside");
 		await browser.evaluate(`[...document.querySelectorAll("[contenteditable=true]")].at(-1).focus()`);
 		await browser.call("Input.insertText", { text: "Shorter, please" });
 		await browser.call("Input.dispatchKeyEvent", { type: "keyDown", ...enter });
 		await until("the reply on the card", `${card("Tidy the reading list", "Done")}?.innerText.includes("Second.")`);
-		await until("still seen", rail("Tidy the reading list", ""));
+		await until("still seen", unlisted("Tidy the reading list"));
 		await shot("replied");
 
 		// From the sidebar, after a reload: what was seen stays so.
@@ -156,7 +162,7 @@ it("makes a bot, runs threads beside its chat, and changes what it remembers", a
 		await browser.evaluate(
 			`[...document.querySelectorAll("nav a")].find((e) => e.innerText.includes("Compare trains")).click()`,
 		);
-		await until("it seen, from the sidebar", rail("Compare trains", ""));
+		await until("it seen, from the sidebar", unlisted("Compare trains"));
 		await until("it beside the chat", `document.querySelectorAll("[contenteditable=true]").length === 2`);
 		await shot("from-sidebar");
 
@@ -178,7 +184,58 @@ it("makes a bot, runs threads beside its chat, and changes what it remembers", a
 		await shows("List books about sea, please.");
 		await writeFile(join(repository, "thread"), "");
 		await rm(prompts, { recursive: true });
-		await until("it done", rail("/books sea", ""));
+		await until("it done", unlisted("/books sea"));
+		await until("no threads in the sidebar", noGroup);
+
+		// Every thread is in the panel: found by title or by what was said, archived and brought back.
+		await press("Threads");
+		const panel = (title: string) => named(`Archive “${title}”`);
+		await until(
+			"all three",
+			`${panel("Tidy the reading list")} && ${panel("Compare trains")} && ${panel("/books sea")}`,
+		);
+		await shot("panel");
+		const search = async (text: string) => {
+			await browser.evaluate(
+				`(() => { const e = document.querySelector("input[type=search]"); e.focus(); e.select(); })()`,
+			);
+			await browser.call("Input.insertText", { text });
+		};
+		await search("shorter");
+		await until("the one it was said in", `${panel("Tidy the reading list")} && !${panel("Compare trains")}`);
+		await shows("Shorter, please");
+		await shot("panel-search");
+		await search("compare");
+		await until("the one by its title", `${panel("Compare trains")} && !${panel("Tidy the reading list")}`);
+		await press("Archive “Compare trains”");
+		await press("Restore “Compare trains”");
+		await until("it back", `${panel("Compare trains")} !== undefined`);
+
+		// The sidebar lists five and says how many more; its last link opens the panel.
+		await rm(join(repository, "thread"));
+		await browser.evaluate(
+			`[...document.querySelectorAll("[role=tab]")].find((e) => e.innerText.trim() === "Chat")?.click()`,
+		);
+		for (let n = 1; n <= 6; n++) {
+			await type(`Job ${n}`);
+			await press("Start thread");
+			await until("an empty composer", `document.querySelector("[contenteditable=true]").innerText.trim() === ""`);
+		}
+		await until("one more", `[...document.querySelectorAll("nav a")].some((e) => e.innerText.trim() === "1 more")`);
+		assert.equal(
+			await browser.evaluate(
+				`[...document.querySelectorAll("nav a")].filter((e) => /^Job/.test(e.innerText)).length`,
+			),
+			5,
+		);
+		await shot("sidebar-more");
+		await browser.evaluate(
+			`[...document.querySelectorAll("nav a")].find((e) => e.innerText.trim() === "All threads").click()`,
+		);
+		await until("the panel", `document.querySelector("input[type=search]")?.checkVisibility() === true`);
+		await search("job");
+		await until("the sixth", `${panel("Job 1")} !== undefined`);
+		await writeFile(join(repository, "thread"), "");
 
 		// Marks and messages from before.
 		const [bot] = await page.server.host.root(async (ctx) => (await ctx.get(Bots, {})).bots.value, context, {
@@ -188,7 +245,7 @@ it("makes a bot, runs threads beside its chat, and changes what it remembers", a
 		await shows("New thread");
 		await shows("Back to “Plan two days in Lisbon”");
 		await shows("New thread undone");
-		await shows("What is open from yesterday?");
+		await shows("Job 6");
 		assert.equal(
 			await browser.evaluate(`${named("New thread")} === undefined && ${named("Past threads")} === undefined`),
 			true,
@@ -228,7 +285,7 @@ it("makes a bot, runs threads beside its chat, and changes what it remembers", a
 		await until("the phone's chat", `${named("Start thread")} !== undefined`);
 		assert.equal(await browser.evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
 		await shot("chat-phone");
-		await press("Open thread “Tidy the reading list”: Done");
+		await press("Open thread “Job 6”: New result");
 		await until(
 			"the thread alone",
 			`document.querySelectorAll("[contenteditable=true]").length === 1 && ${named("Start thread")} === undefined`,

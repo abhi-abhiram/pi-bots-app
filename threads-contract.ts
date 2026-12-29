@@ -1,5 +1,17 @@
 // A bot's threads: subagents of its session, which work beside its main chat.
-import { method, obj, PersonId, Session, SessionId, str } from "@earendil-works/pi-roam/v1";
+
+import {
+	arr,
+	bool,
+	int,
+	method,
+	obj,
+	PersonId,
+	Session,
+	SessionId,
+	type Static,
+	str,
+} from "@earendil-works/pi-roam/v1";
 import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { botsPlugin } from "./plugin.ts";
 
@@ -22,11 +34,35 @@ export const ThreadStarter = botsPlugin.remote("thread-starter", {
 	},
 });
 
+/** A thread something was said in: `entry` the message, `line` its words around the match. */
+export const ThreadHit = obj({ conversation: ConversationKey, entry: int({ min: 1 }), line: str() });
+export type ThreadHit = Static<typeof ThreadHit>;
+
+export const ThreadSearch = botsPlugin.remote("thread-search", {
+	version: 1,
+	params: { session: SessionId },
+	hostAddress: ({ session }) => Session({ session }),
+	admission: obj({}),
+	methods: {
+		/** The threads all of the words were said in, archived ones too; `titlesOnly`: there is no index to ask. */
+		search: method(obj({ query: str({ min: 1, max: 200 }) }), obj({ hits: arr(ThreadHit), titlesOnly: bool() })),
+	},
+	ticks: { read: { gives: ["search"] } },
+});
+
 type ThreadData = { conversation: ConversationKey; title: string };
 /** In the main chat, where a person started a thread: its card. */
 export const ThreadEntry = botsPlugin.entry<ThreadData>("thread");
 /** In the main chat, what a thread answered: the bot reads it there, the person on the thread's card. */
 export const ThreadResultEntry = botsPlugin.entry<ThreadData>("thread-result");
+/** What a thread starts with from the main chat: messages as background, or a topic's own (`moved`) with a note on it. */
+export type FromChat = {
+	moved: boolean;
+	messages: { who: "person" | "bot"; at: number; text: string }[];
+	leftOut: number;
+	note: string;
+};
+export const FromChatEntry = botsPlugin.entry<FromChat>("from-chat");
 
 /** The start of `text`, at most `max` long and never cut inside a character: half an emoji is changed on its way. */
 export const startOf = (text: string, max: number): string => {

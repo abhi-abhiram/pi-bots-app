@@ -15,7 +15,7 @@ import { useEffect, useRef, useState } from "react";
 import styles from "./bots.module.css";
 import { type BotsHeld, useBotOf } from "./bots-data.ts";
 import { messages } from "./messages.ts";
-import { useHomeOfChat, useThreadsHeld } from "./sessions-data.ts";
+import { useHomeOfChat, useThreadsCalls } from "./sessions-data.ts";
 import type { FromChat } from "./threads-contract.ts";
 import { type Thread, type ThreadState, useThreads } from "./threads-data.ts";
 
@@ -56,7 +56,7 @@ function InBot(props: InBotProps) {
 /** Starts a thread: for a bot with a project a session there, else a subagent of the chat. */
 function useStart({ held, session }: InBotProps) {
 	const home = useHomeOfChat(session);
-	const threads = useThreadsHeld();
+	const threads = useThreadsCalls();
 	const old = useAction(held);
 	const action = useAction(threads);
 	return {

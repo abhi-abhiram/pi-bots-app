@@ -9,6 +9,7 @@ import { type BotThread, BotThreads } from "./sessions-contract.ts";
 import type { ThreadState } from "./threads-data.ts";
 
 const THREADS = ["threads"] as const;
+const NONE = [] as const;
 const CHILDREN = ["children"] as const;
 
 export type SessionThread = {
@@ -24,6 +25,12 @@ export type SessionThread = {
 };
 
 export type ThreadsHeld = Held<typeof BotThreads, typeof THREADS>;
+
+/** What acts on the threads, for one that reads none of them. */
+export function useThreadsCalls(): Held<typeof BotThreads> | undefined {
+	const hold = useHeld(BotThreads, {}, NONE);
+	return hold.kind === "ready" ? hold.held : undefined;
+}
 
 export function useThreadsHeld(): ThreadsHeld | undefined {
 	const hold = useHeld(BotThreads, {}, THREADS);

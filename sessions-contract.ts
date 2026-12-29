@@ -86,6 +86,8 @@ export const BotThreads = botsPlugin.remote("bot-threads", {
 		start: method(obj({ session: SessionId, text: ThreadText, request: RequestKey }), Started),
 		/** Goes on with a start of this person's own that was cut off; one still under way is waited for. */
 		resume: method(obj({ request: RequestKey }), Started),
+		/** Forgets the threads of a bot whose sessions were deleted for good. */
+		tidy: method(obj({ bot: str() })),
 		/** Brings back what `entry` of a main chat moved to a thread; the thread keeps its copy. */
 		undoMove: method(obj({ session: SessionId, entry: int({ min: 1 }) })),
 		/** Whether that came back, or is about to. */

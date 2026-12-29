@@ -1,8 +1,10 @@
 // Every thread of a bot beside its chat, the newest first: found by title or by what was said, opened, and archived.
 import { Button, Search, Text } from "@earendil-works/elanor-react";
-import type { SessionId } from "@earendil-works/pi-roam/v1";
+import type { Context, SessionId } from "@earendil-works/pi-roam/v1";
 import { CodingApp } from "@earendil-works/pi-roam/v1/coding";
-import { ErrorLine, useAction, useHeld, useLinks, useMessages } from "@earendil-works/pi-roam/v1/web";
+import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { type SearchHit, SessionSearch } from "@earendil-works/pi-roam/v1/search";
+import { ErrorLine, useAction, useHeld, useLinks, useMessages, useWorkspace } from "@earendil-works/pi-roam/v1/web";
 import { useMainConversation, useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
 import { SubagentPane } from "@earendil-works/pi-roam/v1/web/subagents";
 import {
@@ -12,15 +14,21 @@ import {
 } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useState } from "react";
 import styles from "./bots.module.css";
-import { useBotOf } from "./bots-data.ts";
+import { useBotOf, useHome } from "./bots-data.ts";
 import { messages } from "./messages.ts";
 import { ThreadsPane } from "./panes.ts";
+import { useSessionThreads, useThreadsCalls } from "./sessions-data.ts";
 import { ThreadMark } from "./thread-parts.tsx";
 import { type ThreadHit, ThreadSearch } from "./threads-contract.ts";
-import { type Thread, useThreads } from "./threads-data.ts";
+import { type ThreadState, useThreads } from "./threads-data.ts";
 
 const NONE = [] as const;
 const ARCHIVED = ["archivedSubagents"] as const;
+const CHILDREN = ["children"] as const;
+/** How many threads the list shows, and shows more each time. */
+const SHOWN = 30;
+/** The most matches Pi's search is asked for. */
+const MATCHES = 50;
 /** How long typing rests before it searches. */
 const REST_MS = 200;
 
@@ -43,20 +51,26 @@ function InChat({ session, conversation }: { readonly session: SessionId; readon
 	);
 }
 
-type Row = Pick<Thread, "conversation" | "title" | "at"> & { readonly state: Thread["state"] | "archived" };
+type Row = {
+	/** The session of a thread, `null` while it is made; else the subagent of the chat, from before the bot had a project. */
+	readonly session?: SessionId | null;
+	readonly conversation?: ConversationKey;
+	readonly title: string;
+	readonly state: ThreadState | "archived";
+	readonly at: number;
+};
+const keyOf = ({ session, conversation, title }: Row): string => session ?? conversation ?? title;
 
-export function ThreadsPanel({ session }: SidePartProps<undefined>) {
-	const { t } = useMessages(messages);
-	const bot = useBotOf(session);
+/** Every thread of the bot, the newest first: those that are sessions, and its subagents from before. */
+function useRows(session: SessionId, bot: string | undefined) {
+	const sessions = useSessionThreads(bot);
 	const threads = useThreads(session);
 	const agent = useSessionAgent(session, ARCHIVED);
-	const [query, setQuery] = useState("");
-	const words = query.trim();
-	const found = useFound(session, words);
-	const archiver = agent.kind === "ready" ? agent.held : undefined;
-	const { run, pending, error } = useAction(archiver);
-	if (bot === undefined) return <Text className={styles.pane}>{t("ownersOnly")}</Text>;
-	const archived = (archiver?.data.archivedSubagents.rows ?? []).map(
+	const old = agent.kind === "ready" ? agent.held : undefined;
+	const project = useHome(bot);
+	const level = useWorkspace(project ?? undefined, CHILDREN);
+	const place = level.kind === "ready" ? level.held : undefined;
+	const archived = (old?.data.archivedSubagents.rows ?? []).map(
 		({ conversation, name, lastActivityAt }): Row => ({
 			conversation,
 			title: name,
@@ -64,63 +78,126 @@ export function ThreadsPanel({ session }: SidePartProps<undefined>) {
 			state: "archived",
 		}),
 	);
-	const hits = new Map(found?.hits.map((hit) => [hit.conversation, hit]));
-	const matches = ({ conversation, title }: Row) =>
-		words === "" || title.toLowerCase().includes(words.toLowerCase()) || hits.has(conversation);
-	const rows = [...(threads ?? []), ...archived].sort((a, b) => b.at - a.at).filter(matches);
-	const archive = archiver?.can.archive;
-	const set = (row: Row) =>
-		run(async (ctx) =>
-			archive?.archiveAgent({ conversation: row.conversation, archived: row.state !== "archived" }, ctx),
-		);
+	const rows: Row[] = [...(sessions ?? []), ...(threads ?? []), ...archived].sort((a, b) => b.at - a.at);
+	const move = place?.can.move;
+	const archive = old?.can.archive;
+	return {
+		ready: sessions !== undefined && threads !== undefined,
+		rows,
+		/** What acts on them: the chat's agents for a subagent, the project for a session. */
+		held: { old, place },
+		/** Archives `row`, or brings it back; `undefined` where this person may not. */
+		archiving: (row: Row) => {
+			const { session: thread, conversation } = row;
+			const to = row.state !== "archived";
+			if (conversation !== undefined)
+				return archive && ((ctx: Context) => archive.archiveAgent({ conversation, archived: to }, ctx));
+			if (!thread || row.state === "starting") return undefined;
+			return move && ((ctx: Context) => move.archiveWorkspace({ workspace: thread, archived: to }, ctx));
+		},
+	};
+}
+
+export function ThreadsPanel({ session }: SidePartProps<undefined>) {
+	const { t } = useMessages(messages);
+	const bot = useBotOf(session);
+	const { ready, rows: all, held, archiving } = useRows(session, bot?.bot.id);
+	const [query, setQuery] = useState("");
+	const [shown, setShown] = useState(SHOWN);
+	const words = query.trim();
+	const inOld = useFound(session, words);
+	const inSessions = useMessageSearch(words);
+	const old = useAction(held.old);
+	const place = useAction(held.place);
+	const untidy = useTidy(bot?.bot.id);
+	if (bot === undefined) return <Text className={styles.pane}>{t("ownersOnly")}</Text>;
+	const hits = new Map<string, Hit>(inOld?.hits.map((hit) => [hit.conversation, hit]));
+	for (const { session: thread, conversation, entry, snippet } of inSessions.hits)
+		if (!hits.has(thread)) hits.set(thread, { conversation, entry, line: snippet });
+	const rows = all.filter(
+		(row) => words === "" || row.title.toLowerCase().includes(words.toLowerCase()) || hits.has(keyOf(row)),
+	);
+	const more = rows.length - shown;
+	const titlesOnly = inOld?.titlesOnly === true || inSessions.off;
 	return (
 		<div className={styles.pane}>
 			<Search
 				aria-label={t("searchThreads")}
 				placeholder={t("searchThreads")}
 				value={query}
-				onValueChange={setQuery}
+				onValueChange={(typed: string) => {
+					setQuery(typed);
+					setShown(SHOWN);
+				}}
 			/>
-			<ErrorLine text={error ?? found?.error} />
-			{found?.titlesOnly && <Text className={styles.quiet}>{t("titlesOnly")}</Text>}
-			{threads !== undefined && rows.length === 0 && (
+			<ErrorLine text={old.error ?? place.error ?? inOld?.error ?? inSessions.error ?? untidy} />
+			{titlesOnly && <Text className={styles.quiet}>{t("titlesOnly")}</Text>}
+			{ready && rows.length === 0 && (
 				<Text className={styles.quiet}>{words === "" ? t("noThreads") : t("noMatch", words)}</Text>
 			)}
 			<div>
-				{rows.map((row) => (
-					<div key={row.conversation} className={styles.row}>
-						<ThreadRow session={session} row={row} hit={hits.get(row.conversation)} />
-						{archive !== undefined && (
-							<Button
-								hierarchy="tertiary"
-								aria-label={t(row.state === "archived" ? "restoreThread" : "archiveThread", row.title)}
-								disabled={pending}
-								onClick={() => set(row)}
-							>
-								{t(row.state === "archived" ? "restore" : "archiveIt")}
-							</Button>
-						)}
-					</div>
-				))}
+				{rows.slice(0, shown).map((row) => {
+					const act = archiving(row);
+					const { run, pending } = row.conversation === undefined ? place : old;
+					return (
+						<div key={keyOf(row)} className={styles.row}>
+							<ThreadRow session={session} row={row} hit={hits.get(keyOf(row))} />
+							{act !== undefined && (
+								<Button
+									hierarchy="tertiary"
+									aria-label={t(row.state === "archived" ? "restoreThread" : "archiveThread", row.title)}
+									disabled={pending}
+									onClick={() => run(act)}
+								>
+									{t(row.state === "archived" ? "restore" : "archiveIt")}
+								</Button>
+							)}
+						</div>
+					);
+				})}
 			</div>
+			{more > 0 && (
+				<Button hierarchy="tertiary" onClick={() => setShown(shown + SHOWN)}>
+					{t("moreThreads", more)}
+				</Button>
+			)}
 		</div>
 	);
 }
 
-type ThreadRowProps = { readonly session: SessionId; readonly row: Row; readonly hit: ThreadHit | undefined };
+/** Forgets the threads that were deleted for good, which look like archived ones otherwise. */
+function useTidy(bot: string | undefined): string | undefined {
+	const held = useThreadsCalls();
+	const { overlap, error } = useAction(held);
+	useEffect(() => {
+		if (held !== undefined && bot !== undefined) void overlap((ctx) => held.plain.tidy({ bot }, ctx));
+	}, [held, overlap, bot]);
+	return error;
+}
+
+type Hit = Pick<ThreadHit, "conversation" | "entry" | "line">;
+type ThreadRowProps = { readonly session: SessionId; readonly row: Row; readonly hit: Hit | undefined };
 
 /** Opens the thread, at the message that matched where one did. */
-function ThreadRow({ session, row: { conversation, title, state, at }, hit }: ThreadRowProps) {
+function ThreadRow({ session: chat, row: { session, conversation, title, state, at }, hit }: ThreadRowProps) {
 	const { t, locale } = useMessages(messages);
 	const links = useLinks();
 	const side = useSessionSide();
+	const target = { kind: "workspace", workspace: session ?? chat } as const;
 	const open = () => {
-		if (hit === undefined) return side?.open(SubagentPane, conversation);
-		const piece = ["~c", conversation, "~entry", String(hit.entry)];
-		links.open({ kind: "workspace", workspace: session }, { kind: "app", app: CodingApp, piece });
+		if (hit !== undefined) {
+			const piece = ["~c", hit.conversation, "~entry", String(hit.entry)];
+			links.open(target, { kind: "app", app: CodingApp, piece });
+		} else if (conversation !== undefined) side?.open(SubagentPane, conversation);
+		else links.open(target);
 	};
 	return (
-		<button type="button" className={styles.thread} onClick={open}>
+		<button
+			type="button"
+			className={styles.thread}
+			disabled={session === null || (session !== undefined && state === "archived")}
+			onClick={open}
+		>
 			<span className={styles.cardHead}>
 				<span className={styles.title}>{title}</span>
 				{state === "archived" ? <span className={styles.quiet}>{t("putAway")}</span> : <ThreadMark state={state} />}
@@ -133,6 +210,33 @@ function ThreadRow({ session, row: { conversation, title, state, at }, hit }: Th
 			)}
 		</button>
 	);
+}
+
+/**
+ * Pi's own search of what was said, over all this person may read: the best matches of all, of which the bot's threads
+ * are then taken. An archived session is not in it.
+ */
+function useMessageSearch(words: string) {
+	const hold = useHeld(SessionSearch, words === "" ? undefined : {}, NONE);
+	const held = hold.kind === "ready" ? hold.held : undefined;
+	const { overlap, error } = useAction(held);
+	const [found, setFound] = useState<{ readonly words: string; readonly hits: readonly SearchHit[] }>();
+	useEffect(() => {
+		if (held === undefined || words === "") return;
+		let current = true;
+		const search = () =>
+			overlap(async (ctx) => {
+				const hits = await held.plain.search({ query: words, limit: MATCHES }, ctx);
+				if (current) setFound({ words, hits });
+			});
+		const timer = setTimeout(search, REST_MS);
+		return () => {
+			current = false;
+			clearTimeout(timer);
+		};
+	}, [held, overlap, words]);
+	const hits = words !== "" && found !== undefined && words.startsWith(found.words) ? found.hits : [];
+	return { hits, error, off: words !== "" && (hold.kind === "unavailable" || hold.kind === "failed") };
 }
 
 type Found = { readonly hits: readonly ThreadHit[]; readonly titlesOnly: boolean; readonly error?: string | undefined };

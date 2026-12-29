@@ -379,7 +379,7 @@ function threads(self: Self<PiRoamPrincipal>) {
 			await run(request, true, ctx);
 		else await undo(row, ctx);
 	};
-	return { store, homes, isLive, reads, partiesOf, chatSide, run, start, cancel };
+	return { store, homes, things, isLive, reads, partiesOf, chatSide, run, start, cancel };
 }
 
 /** A start nothing was done of yet. */
@@ -437,7 +437,7 @@ export function serveThreadSessions(
 	host.serve(
 		BotThreads,
 		(_params, principal, _admitted, self) => {
-			const { store, isLive, reads, partiesOf, chatSide, run, start } = threads(self);
+			const { store, things, isLive, reads, partiesOf, chatSide, run, start } = threads(self);
 			const bots = botsOf(self);
 			const threadOf = (session: SessionId) => {
 				const row = store.threads.value.find((each) => each.session === session);
@@ -482,6 +482,15 @@ export function serveThreadSessions(
 					const row = store.threads.value.find((each) => each.request === `${own}${request}`);
 					if (own === undefined || row === undefined) throw gone();
 					return run(row.request, true, ctx);
+				},
+				tidy: async ({ bot }, ctx) => {
+					const rows = store.threads.value.filter((row) => row.bot === bot && row.done);
+					const sessions = rows.flatMap(({ session }) => (session === null ? [] : [session]));
+					if (sessions.length === 0) return null;
+					const there = await things.archivedOf({ workspaces: sessions }, ctx);
+					for (const { request, session } of rows)
+						if (!there.some(({ workspace }) => workspace === session)) await store.drop({ request }, ctx);
+					return null;
 				},
 				undoMove: async ({ session, entry }, ctx) => {
 					chatOnly(session);

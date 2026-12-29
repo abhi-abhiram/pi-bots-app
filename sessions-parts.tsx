@@ -9,7 +9,7 @@ import type { EntryRendererProps } from "@earendil-works/pi-roam/v1/web/transcri
 import { useEffect, useState } from "react";
 import styles from "./bots.module.css";
 import { messages } from "./messages.ts";
-import { type SessionThread, useSessionThread, useThreadsHeld } from "./sessions-data.ts";
+import { type SessionThread, useSessionThread, useThreadsCalls } from "./sessions-data.ts";
 import { Background, ThreadCard, ThreadMark } from "./thread-parts.tsx";
 import type { FromChat } from "./threads-contract.ts";
 
@@ -53,7 +53,7 @@ export const LineCard = ({ entry }: EntryRendererProps<CardData & { line: string
 
 /** Undoing the move that entry `at` of the chat made; `undone` is known once it was read. */
 function useUndo(session: SessionId, at: number | undefined) {
-	const held = useThreadsHeld();
+	const held = useThreadsCalls();
 	const action = useAction(held);
 	const { overlap } = action;
 	const [undone, setUndone] = useState<boolean>();
@@ -164,7 +164,7 @@ export function KeepThreads({ threads }: { readonly threads: readonly SessionThr
 }
 
 function Resume({ request }: { readonly request: string }) {
-	const held = useThreadsHeld();
+	const held = useThreadsCalls();
 	const { overlap } = useAction(held);
 	useEffect(() => {
 		if (held === undefined) return;

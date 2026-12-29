@@ -101,6 +101,19 @@
 	color: var(--semantic-color-text-secondary);
 }
 
+.access {
+	max-inline-size: 18em;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.held {
+	display: grid;
+	justify-items: start;
+	gap: var(--semantic-dimension-space-gap-medium);
+}
+
 .ask {
 	display: grid;
 	gap: var(--semantic-dimension-space-gap-medium);

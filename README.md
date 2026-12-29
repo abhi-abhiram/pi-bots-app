@@ -6,10 +6,10 @@ A [Pi Roam](https://pi.dev) plugin for bots of your own. A bot is one chat that 
   chat what you want from it. The chat is an ordinary session, pinned, so it is one row in the sidebar.
 - **Start thread**: beside Send. What you typed becomes a thread that works beside the chat, also while the bot is
   answering there. It starts with the bot's memory and your text, not with what was said in the chat. It takes text only,
-  no files or mentions.
+  no files or mentions; a prompt template (`/name`) is filled in as Send does.
 - **Threads**: each has a card in the chat with its state and its newest answer, and the sidebar lists a bot's latest six
-  below Pinned, with "Working" or "New". Press one to open it beside the chat (on a phone, in its place) and reply there.
-  The bot reads a thread's answer with your next message in the chat.
+  below Pinned, with Pi Roam's working mark or "New". Press one to open it beside the chat (on a phone, in its place) and reply there.
+  The bot reads a thread's answer, or that it failed or was stopped, with your next message in the chat.
 - The bot can start threads too. Those show in the chat as Pi Roam's own subagents do, and their report gets an answer.
 - **Memory**: what the bot always knows, its notes and its latest saves. Edit or forget a note, or undo a save.
 

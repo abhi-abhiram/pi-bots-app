@@ -1,4 +1,4 @@
-// A bot in the coding app in a real browser: made, its threads working beside its chat, and its memory changed. Set `SHOTS`
+// A bot from before bots had projects, in the coding app in a real browser: its threads working beside its chat, and its memory changed. Set `SHOTS`
 // to a folder to keep screenshots.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -6,8 +6,10 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
-import { Things } from "@earendil-works/pi-roam/v1/server";
+import { BACKGROUND_CONTEXT as context, sessionOf } from "@earendil-works/pi-roam/v1";
+import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
+import { makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	callAnswer,
 	openPage,
@@ -16,6 +18,8 @@ import {
 	testModelProvider,
 } from "@earendil-works/pi-roam/v1/testing";
 import { Bots } from "../contract.ts";
+import { makeFolder } from "../folder.ts";
+import { BotStore } from "../server.ts";
 import { botsRepository } from "./bots-folder.ts";
 import { OldChat } from "./old-chat/contract.ts";
 import { pluginCopy } from "./plugin-copy.ts";
@@ -27,7 +31,7 @@ const SPAWN = `return await tools.pi__subagents__tools__spawn({ name: "Compare t
 const started = Date.now();
 const step = (what: string) => console.log(`${((Date.now() - started) / 1000).toFixed(0)}s ${what}`);
 
-it("makes a bot, runs threads beside its chat, and changes what it remembers", async () => {
+it("runs threads beside its chat, and changes what it remembers", async () => {
 	const repository = await botsRepository();
 	const copy = await pluginCopy();
 	const page = await openPage(
@@ -85,20 +89,25 @@ it("makes a bot, runs threads beside its chat, and changes what it remembers", a
 			callAnswer("codemode", { code: SPAWN }),
 			"Third.",
 		];
-		await testModelProvider(page.server, { workspace: pi, by, script }, context);
+		const provider = await testModelProvider(page.server, { workspace: pi, by, script }, context);
+		// A bot from before bots had projects: its threads are subagents of its chat.
+		const folder = await makeFolder("melina", "Melina");
+		const chatOfBot = await page.server.host.root(async (ctx) => {
+			const machine = (await ctx.get(OneThing, { kind: ThisDevice.name })).thing.value;
+			const location = { kind: "folder", location: { machine, folder } };
+			const input = { model: { provider, model: "faux-1", thinking: "off" }, shared: false, location } as never;
+			const args = { workspace: pi, name: "Melina", input, by: { kind: "person", person: by.person } as const };
+			const { workspace } = await makeWorkspace(await ctx.get(Things, {}), SessionWorkspace, args, ctx);
+			await (await ctx.get(BotStore, {})).set({ id: "melina", session: sessionOf(workspace) }, ctx);
+			return workspace;
+		}, context);
 		await page.open("/?app=pi.coding.app");
-		await press("New bot");
-		await until("the name field", `document.querySelector("#bot-name") !== null`);
-		await browser.evaluate(`document.querySelector("#bot-name").focus()`);
-		await browser.call("Input.insertText", { text: "Melina" });
-		await shot("new-bot");
-		await press("Make bot");
-		await until(
-			"its chat",
-			`document.querySelector("[role=dialog]") === null && ${named("Start thread")} !== undefined`,
-		);
-		assert.match(await readFile(join(repository, "melina", "AGENTS.md"), "utf8"), /^# Melina/);
 		await until("one row in the sidebar", `${rows} === 1`);
+		await browser.evaluate(
+			`[...document.querySelectorAll("nav a")].find((e) => e.innerText.includes("Melina")).click()`,
+		);
+		await until("its chat", `${named("Start thread")} !== undefined`);
+		assert.ok(await browser.evaluate(`location.pathname.includes(${JSON.stringify(chatOfBot)})`));
 		assert.equal(await browser.evaluate(`${named("New bot")} === undefined`), true);
 
 		const type = async (text: string) => {

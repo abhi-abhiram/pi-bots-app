@@ -1,6 +1,6 @@
 // The bots' repository: which bots it holds, and a person's changes to a memory, saved whole or not at all.
 import assert from "node:assert/strict";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
 import { forgetNote, listBots, readMemory, undoSave, writeNote } from "../folder.ts";
@@ -56,6 +56,19 @@ it("forgets a note with its index line, and brings it back on undo", async () =>
 	await undoSave("pi", (await readMemory("pi")).saves[0]!.commit);
 	assert.deepEqual(await names(), ["running.md", "tea.md"]);
 	await assert.rejects(forgetNote("pi", "AGENTS.md"), /no such/);
+});
+
+it("puts the memory back when its tool breaks", async () => {
+	const tool = join(root, "bin", "memory");
+	await writeFile(tool, "#!/bin/sh\necho broken >&2\nexit 2\n");
+	await chmod(tool, 0o755);
+	const read = (note: string) => readFile(join(root, "pi", "memory", note), "utf8");
+	const index = await read("AGENTS.md");
+	await assert.rejects(writeNote("pi", "tea.md", "Green tea.\n", "Black tea.\n"), /broken/);
+	assert.equal(await read("tea.md"), "Green tea.\n");
+	await assert.rejects(forgetNote("pi", "tea.md"), /broken/);
+	assert.equal(await read("tea.md"), "Green tea.\n");
+	assert.equal(await read("AGENTS.md"), index);
 });
 
 it("doesn't undo over what is not saved yet", async () => {

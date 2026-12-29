@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { invalid } from "@earendil-works/pi-roam/v1";
-import { type Bot, INDEX, type Memory, type Note, type Save } from "./contract.ts";
+import { BOT_ID, type Bot, INDEX, type Memory, type Note, type Save } from "./contract.ts";
 import { messages } from "./messages.ts";
 
 const run = promisify(execFile);
@@ -17,22 +17,21 @@ export const botsFolder = (): string =>
 
 const memoryOf = (bot: string): string => join(botsFolder(), bot, "memory");
 
-/** `undefined` for no such file. */
-const textOf = async (path: string): Promise<string | undefined> => {
-	try {
-		return await readFile(path, "utf8");
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+/** What `read` answers, or `missing` for no such file or folder; any other failure is thrown, never shown as empty. */
+const orMissing = <T, M>(read: Promise<T>, missing: M): Promise<T | M> =>
+	read.catch((error: NodeJS.ErrnoException) => {
+		if (error.code === "ENOENT") return missing;
 		throw error;
-	}
-};
+	});
+
+const textOf = (path: string): Promise<string | undefined> => orMissing(readFile(path, "utf8"), undefined);
 
 const gone = () => invalid("args", "bots: no such bot or note", { message: messages.message("gone") });
 
 /** Every folder with instructions and a memory is a bot: "# Pi, the personal bot" names and describes it. Pi is first. */
 export async function listBots(): Promise<Bot[]> {
-	const entries = await readdir(botsFolder(), { withFileTypes: true }).catch(() => []);
-	const ids = entries.filter((entry) => entry.isDirectory() && /^[a-z0-9][a-z0-9-]{0,39}$/.test(entry.name));
+	const entries = await orMissing(readdir(botsFolder(), { withFileTypes: true }), []);
+	const ids = entries.filter((entry) => entry.isDirectory() && BOT_ID.test(entry.name));
 	const found = await Promise.all(
 		ids.map(async ({ name: id }) => {
 			const text = await textOf(join(botsFolder(), id, INDEX));
@@ -53,7 +52,7 @@ export async function readMemory(bot: string): Promise<Memory> {
 		[...index.matchAll(/^- \[[^\]]*\]\(([^)]+)\):? ?(.*)$/gm)].map(([, name, line]) => [name, line ?? ""]),
 	);
 	const notesIn = async (part: "" | "archive/"): Promise<Note[]> => {
-		const files = await readdir(join(folder, part)).catch(() => []);
+		const files = await orMissing(readdir(join(folder, part)), []);
 		const names = files.filter((file) => file.endsWith(".md") && file !== INDEX).sort();
 		return Promise.all(
 			names.map(async (file) => ({
@@ -73,8 +72,10 @@ export async function writeNote(bot: string, note: string, was: string, text: st
 	const now = await textOf(path);
 	if (now === undefined) throw gone();
 	if (now !== was) throw invalid("args", "bots: the note changed", { message: messages.message("changed") });
-	await writeFile(path, text);
-	await saveOr(bot, `Edited by hand: ${note}`, () => writeFile(path, was));
+	await saveChange(bot, `Edited by hand: ${note}`, {
+		change: () => writeFile(path, text),
+		restore: () => writeFile(path, was),
+	});
 }
 
 export async function forgetNote(bot: string, note: string): Promise<void> {
@@ -83,26 +84,39 @@ export async function forgetNote(bot: string, note: string): Promise<void> {
 	const index = await textOf(join(folder, INDEX));
 	if (text === undefined || index === undefined || note === INDEX) throw gone();
 	const without = index.split("\n").filter((line) => !line.includes(`](${note})`));
-	await rm(join(folder, note));
-	await writeFile(join(folder, INDEX), without.join("\n"));
-	await saveOr(bot, `Forgotten by hand: ${note}`, async () => {
-		await writeFile(join(folder, note), text);
-		await writeFile(join(folder, INDEX), index);
+	await saveChange(bot, `Forgotten by hand: ${note}`, {
+		change: async () => {
+			await rm(join(folder, note));
+			await writeFile(join(folder, INDEX), without.join("\n"));
+		},
+		restore: async () => {
+			await writeFile(join(folder, note), text);
+			await writeFile(join(folder, INDEX), index);
+		},
 	});
 }
 
 export async function undoSave(bot: string, commit: string): Promise<void> {
 	const { ok, said } = await memoryTool(memoryOf(bot), "undo", commit);
-	if (!ok) throw invalid("args", `bots: ${said}`, { message: messages.message("notUndone") });
+	if (ok) return;
+	const why = said.replace(/^not undone: /, "");
+	throw invalid("args", `bots: ${said}`, { message: messages.message("notUndone", why) });
 }
 
-/** Commits the memory, or puts it back as it was with `restore` and says why. */
-async function saveOr(bot: string, what: string, restore: () => Promise<void>): Promise<void> {
-	const { ok, said } = await memoryTool(memoryOf(bot), "save", what);
-	if (ok) return;
-	await restore();
-	const why = said.split("\n")[0] ?? "";
-	throw invalid("args", `bots: ${said}`, { message: messages.message("refused", why) });
+type Change = { readonly change: () => Promise<void>; readonly restore: () => Promise<void> };
+
+/** Makes the change and commits the memory; when either fails or is refused, puts it back as it was and says why. */
+async function saveChange(bot: string, what: string, { change, restore }: Change): Promise<void> {
+	try {
+		await change();
+		const { ok, said } = await memoryTool(memoryOf(bot), "save", what);
+		if (ok) return;
+		const why = said.split("\n")[0] ?? "";
+		throw invalid("args", `bots: ${said}`, { message: messages.message("refused", why) });
+	} catch (error) {
+		await restore();
+		throw error;
+	}
 }
 
 /** Runs the repository's `bin/memory` in `folder`; its status 1 is a refusal, any other failure is thrown. */

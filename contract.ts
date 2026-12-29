@@ -7,7 +7,9 @@ import { botsPlugin } from "./plugin.ts";
 /** A bot's panel over whatever page shows: its setup and its memory. */
 export const BotPanelRoute = botsPlugin.modalRoute("bot");
 
-const BotId = str({ pattern: "^[a-z0-9][a-z0-9-]{0,39}$" });
+/** A bot's id: its folder's name. */
+export const BOT_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const BotId = str({ pattern: BOT_ID.source });
 /** A note's path in the memory folder. */
 const NoteName = str({ pattern: "^(archive/)?[A-Za-z0-9][A-Za-z0-9_-]*\\.md$", max: 120 });
 const Project = str<WorkspaceId>({ min: 1, max: 100 });

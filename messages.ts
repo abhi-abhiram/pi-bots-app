@@ -35,6 +35,6 @@ export const messages = botsPlugin.messages({
 		changed: "The bot changed this meanwhile. Copy your text, then open it again",
 		gone: "That isn't there any more",
 		refused: (why: string) => `Not saved: ${why}`,
-		notUndone: "This can't be undone: something later changed the same part",
+		notUndone: (why: string) => `Not undone: ${why}`,
 	},
 });

@@ -1,7 +1,7 @@
 // A bot's threads on the page: Start thread in its composer, a thread's card in the main chat, and the marks older chats
 // have. A thread itself is shown by the subagents plugin's pane.
 import { Button, Card, Composer, Marker, Text } from "@earendil-works/elanor-react";
-import type { SessionId } from "@earendil-works/pi-roam/v1";
+import { type SessionId, uuidv7 } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { ErrorLine, RestartAltIcon, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { useMainConversation } from "@earendil-works/pi-roam/v1/web/sessions";
@@ -10,7 +10,7 @@ import {
 	type EntryRendererProps,
 	useOpenConversation,
 } from "@earendil-works/pi-roam/v1/web/transcript";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import styles from "./bots.module.css";
 import { type BotsHeld, useBotOf } from "./bots-data.ts";
 import { messages } from "./messages.ts";
@@ -56,12 +56,17 @@ function Start({ held, session }: InBotProps) {
 	const actions = Composer.useActions();
 	const { empty } = Composer.useStatus();
 	const [plain, setPlain] = useState(true);
+	/** What was refused: tried again as it stands, it is the same start. */
+	const refused = useRef<{ readonly text: string; readonly request: string }>(undefined);
 	const start = async () => {
 		const value = actions.getValue();
 		const text = wordsOf(value as readonly Piece[]);
 		setPlain(text !== undefined);
 		if (!text) return;
-		const result = await action.run((ctx) => held.plain.startThread({ session, text }, ctx));
+		const request = refused.current?.text === text ? refused.current.request : uuidv7();
+		refused.current = { text, request };
+		const result = await action.run((ctx) => held.plain.startThread({ session, text, request }, ctx));
+		if (result.kind === "done") refused.current = undefined;
 		// Refused, or typed on meanwhile: the words stay.
 		if (result.kind !== "done" || actions.getValue() !== value) return;
 		const end = value.reduce((length, piece) => length + (typeof piece === "string" ? piece.length : 1), 0);

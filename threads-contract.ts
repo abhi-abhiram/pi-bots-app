@@ -5,6 +5,9 @@ import { botsPlugin } from "./plugin.ts";
 
 export const ThreadText = str({ min: 1, max: 40_000 });
 
+/** One start as the page asked for it, the same at each try, so that none makes a second thread. */
+export const RequestKey = str({ min: 1, max: 100 });
+
 /** Starts threads on the bot's worker. For the server alone, which decided that the person may (`Bots.startThread`). */
 export const ThreadStarter = botsPlugin.remote("thread-starter", {
 	version: 1,
@@ -13,7 +16,7 @@ export const ThreadStarter = botsPlugin.remote("thread-starter", {
 	admission: obj({}),
 	methods: {
 		start: method(
-			obj({ text: ThreadText, person: PersonId, name: str() }),
+			obj({ text: ThreadText, request: RequestKey, person: PersonId, name: str() }),
 			obj({ conversation: ConversationKey, title: str() }),
 		),
 	},

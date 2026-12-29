@@ -167,11 +167,12 @@ export default defineFacet((host) => {
 					await marks.set({ workspace, row: workspace, mark: PINNED, value: true }, ctx);
 					return { session };
 				},
-				startThread: async ({ session, text }, ctx) => {
+				startThread: async ({ session, text, request }, ctx) => {
 					// Adding an agent is a change of the session's agents: Configure, beside Send for the message.
 					const { person, name } = await asker(session, ["send", "configure"], ctx);
 					return runtime.value.host.root(
-						async (root) => (await root.get(ThreadStarter, { session })).start({ text, person, name }, root),
+						async (root) =>
+							(await root.get(ThreadStarter, { session })).start({ text, request, person, name }, root),
 						ctx,
 					);
 				},

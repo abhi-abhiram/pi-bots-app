@@ -16,7 +16,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { ConversationKey, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { botsPlugin } from "./plugin.ts";
-import { ThreadText } from "./threads-contract.ts";
+import { RequestKey, ThreadText } from "./threads-contract.ts";
 
 /** The dialog that names a new bot. */
 export const NewBotRoute = botsPlugin.modalRoute("new");
@@ -67,7 +67,7 @@ export const Bots = botsPlugin.remote("bots", {
 		),
 		/** Starts a thread from what the person typed, whatever the bot's main chat is doing. */
 		startThread: method(
-			obj({ session: SessionId, text: ThreadText }),
+			obj({ session: SessionId, text: ThreadText, request: RequestKey }),
 			obj({ conversation: ConversationKey, title: str() }),
 		),
 		/** A thread's newest answer in a line; empty while it has none. */

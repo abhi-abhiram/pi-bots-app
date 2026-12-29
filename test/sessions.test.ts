@@ -18,7 +18,7 @@ import { ThreadStore } from "../sessions-server.ts";
 import { type BotsWorld, botsWorld, pause } from "./bots-world.ts";
 import { run, type World } from "./world.ts";
 
-const NEW = { done: false, given: [], missing: [], held: null, changes: 0 };
+const NEW = { moves: false, done: false, given: [], missing: [], held: null, changes: 0 };
 
 let b: BotsWorld;
 let w: World;

@@ -337,7 +337,7 @@ it("takes back what a start gave before it was cut off, where the bot lost it me
 	const made = await w.session(project, "Cut off", ["ok"], false);
 	const request = uuidv7();
 	const start = { bot: id, chat: session, request: `${w.by.person}:${request}`, title: "Cut off", text: "Work" };
-	const by = { person: w.by.person, name: "P", at: Date.now(), session: made, done: false };
+	const by = { person: w.by.person, name: "P", moves: false, at: Date.now(), session: made, done: false };
 	const given = [{ workspace: sync, role: "editor" as const }];
 	await store((it, ctx) => it.add({ ...start, ...by, given, missing: [], held: null, changes: 0 }, ctx));
 	await w.setRole(sync, made, "editor");

@@ -1,0 +1,165 @@
+/* The Bots app: a list at the start and what it opens beside it; on a phone one of the two at a time. */
+.app {
+	display: grid;
+	grid-template-columns: 232px minmax(0, 1fr);
+	block-size: 100%;
+	min-block-size: 0;
+}
+
+.nav {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	padding: var(--semantic-dimension-space-padding-medium) var(--semantic-dimension-space-padding-small);
+	border-inline-end: 1px solid var(--semantic-color-border-secondary);
+	overflow-y: auto;
+}
+
+.label {
+	padding: var(--semantic-dimension-space-padding-medium) var(--semantic-dimension-space-padding-small)
+		var(--semantic-dimension-space-padding-x-small);
+	color: var(--semantic-color-text-secondary);
+}
+
+.item {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	inline-size: 100%;
+	min-block-size: 36px;
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+	border: 0;
+	border-radius: 6px;
+	background: none;
+	color: var(--semantic-color-text-primary);
+	font: inherit;
+	text-align: start;
+	text-decoration: none;
+	cursor: pointer;
+}
+
+.item:hover {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+}
+
+.item[aria-current="page"] {
+	background: var(--semantic-color-background-fill-ghost-neutral-active);
+}
+
+.item:focus-visible {
+	outline: 2px solid var(--semantic-color-focus-ring);
+}
+
+.name {
+	flex: 1;
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.face {
+	flex: none;
+	inline-size: 22px;
+	block-size: 22px;
+	color: var(--bot);
+}
+
+.main {
+	display: flex;
+	flex-direction: column;
+	min-inline-size: 0;
+	min-block-size: 0;
+}
+
+.fill {
+	flex: 1;
+	min-block-size: 0;
+	overflow-y: auto;
+}
+
+.back {
+	display: none;
+}
+
+.pick {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding: var(--semantic-dimension-space-padding-medium);
+}
+
+.page {
+	box-sizing: border-box;
+	inline-size: 100%;
+	max-inline-size: 720px;
+	margin-inline: auto;
+	padding: var(--semantic-dimension-space-padding-large);
+}
+
+.row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-medium);
+	overflow-wrap: anywhere;
+}
+
+.row > :first-child {
+	flex: 1;
+	min-inline-size: 0;
+}
+
+.note {
+	padding-block: var(--semantic-dimension-space-padding-small);
+	border-block-start: 1px solid var(--semantic-color-border-secondary);
+}
+
+.text {
+	margin: 0;
+	font: inherit;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.field {
+	min-block-size: 240px;
+}
+
+.about::first-letter {
+	text-transform: uppercase;
+}
+
+.quiet {
+	color: var(--semantic-color-text-secondary);
+}
+
+@media (width < 48rem) {
+	.app {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.nav {
+		border: 0;
+	}
+
+	.item {
+		min-block-size: 44px;
+	}
+
+	/* The list is the whole screen here: nothing beside it to mark. */
+	.app[data-at="list"] .item[aria-current="page"] {
+		background: none;
+	}
+
+	.app[data-at="list"] .main,
+	.app[data-at="main"] .nav {
+		display: none;
+	}
+
+	.back {
+		display: block;
+		padding: var(--semantic-dimension-space-padding-x-small);
+	}
+}

@@ -93,7 +93,7 @@ it("makes a bot in a project, and shows its threads from the moment they start",
 				done: false,
 				given: [],
 				missing: [],
-				held: false,
+				held: null,
 				changes: 0,
 				at: Date.now(),
 			};

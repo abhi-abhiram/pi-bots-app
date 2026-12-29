@@ -40,7 +40,7 @@ export function HeldNote({ where: { session } }: ComposerButtonProps) {
 	const { t } = useMessages(messages);
 	const href = useModalRouteHref();
 	const thread = threadIn(useThreadsHeld()?.data.threads, session);
-	if (thread?.held !== true || session === undefined) return null;
+	if (!thread?.held || session === undefined) return null;
 	return (
 		<Button hierarchy="secondary" onClick={() => navigate(href(AccessRoute, [session]))}>
 			{t("heldButton")}
@@ -82,6 +82,8 @@ export function AccessDialog({ route, close }: ModalRouteProps<string>) {
 	return session ? <Access session={session} close={close} /> : null;
 }
 
+const WHY = { more: "heldWhy", chat: "heldNoChat", unread: "heldUnread" } as const;
+
 function Access({ session, close }: { readonly session: SessionId; readonly close: () => void }) {
 	const { t } = useMessages(messages);
 	const scope = useOverlayCommandScope();
@@ -103,10 +105,12 @@ function Access({ session, close }: { readonly session: SessionId; readonly clos
 								<Text className={styles.quiet}>{t("accessWhy")}</Text>
 								{thread.held && (
 									<div className={styles.held}>
-										<Text>{t("heldWhy")}</Text>
-										<Button hierarchy="primary" pending={action.pending} onClick={lower}>
-											{t("lower")}
-										</Button>
+										<Text>{t(WHY[thread.held])}</Text>
+										{thread.held === "more" && (
+											<Button hierarchy="primary" pending={action.pending} onClick={lower}>
+												{t("lower")}
+											</Button>
+										)}
 									</div>
 								)}
 								{rows?.length === 0 && <Text>{t("noAccess")}</Text>}

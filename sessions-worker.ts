@@ -4,8 +4,8 @@
 // A thread tells it with its tool, in words of its own. Where it answered for the first time without doing so, the start of
 // that answer is told; later answers are the person's conversation there, and the thread's to tell.
 //
-// A thread checks that it has no more access than its bot before each request to its model and, on a new worker, before
-// any tool call. Pi Roam's own Restore brings an archived thread's roles back and starts a new worker, so it is checked then
+// A thread checks that it has no more access than its bot, over all it reaches, before each request to its model and, on a
+// new worker, before any tool call. Pi Roam's own Restore brings an archived thread's roles back and starts a new worker, so it is checked then
 // too: until it is settled the thread waits. A hook that throws is passed over, so this one never does.
 import {
 	allow,
@@ -118,9 +118,9 @@ const asked = <T>(
 	);
 
 /** Waits until the thread has no more access than its bot; for a stop, no longer than `context`. */
-async function settled(sources: Sources, whole: boolean, context: Context): Promise<void> {
+async function settled(sources: Sources, context: Context): Promise<void> {
 	while (context.abortSignal?.aborted !== true) {
-		const clean = await asked(sources, (work, root) => work.check({ whole }, root), context).catch(() => false);
+		const clean = await asked(sources, (work, root) => work.check({}, root), context).catch(() => false);
 		if (clean) return;
 		await new Promise<void>((resume) => {
 			const timer = setTimeout(resume, CHECK_MS);
@@ -242,7 +242,7 @@ export function serveSessionsWorker(host: FacetHost<PiRoamPrincipal>): void {
 				hook(ToolTask, {
 					beforeTool: async (_call, api, context) => {
 						if (checked || (await api.snapshot(ThreadDoc, context))?.thread !== true) return undefined;
-						await settled(sources, true, context);
+						await settled(sources, context);
 						if (context.abortSignal?.aborted) return { block: "bots: stopped before its access was checked" };
 						checked = true;
 						return undefined;
@@ -252,7 +252,7 @@ export function serveSessionsWorker(host: FacetHost<PiRoamPrincipal>): void {
 					beforeRequest: async (_request, api, context) => {
 						const doc = await api.snapshot(ThreadDoc, context).catch(() => ({ thread: true }));
 						if (doc?.thread !== true) return undefined;
-						await settled(sources, !checked, context);
+						await settled(sources, context);
 						if (!context.abortSignal?.aborted) checked = true;
 						return undefined;
 					},

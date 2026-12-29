@@ -12,10 +12,10 @@ import { botsRepository } from "./bots-folder.ts";
 import { pluginCopy } from "./plugin-copy.ts";
 import { testWorld } from "./world.ts";
 
-export async function botsWorld() {
+export async function botsWorld(plugins: readonly string[] = []) {
 	const repository = await botsRepository();
 	const copy = await pluginCopy();
-	const w = await testWorld([copy]);
+	const w = await testWorld([copy, ...plugins]);
 	const me = await w.project(w.pi, "Me");
 	const sync = await w.project(me, "Sync");
 	/** A bot with a project; its chat and its threads each have a model that answers `script`. */

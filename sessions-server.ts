@@ -18,6 +18,8 @@ import {
 	int,
 	invalid,
 	method,
+	NO_KIND,
+	NO_THING,
 	nul,
 	obj,
 	opt,
@@ -26,9 +28,11 @@ import {
 	type Reference,
 	type Self,
 	SessionId,
+	ShareList,
 	type Static,
 	sessionOf,
 	str,
+	ThingsList,
 	union,
 	until,
 	type Watchable,
@@ -39,7 +43,7 @@ import {
 import type { InputAuthor } from "@earendil-works/pi-roam/v1/harness";
 import { admitOwner, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { copyRoles, exceeds, excess, Given, lower, Missing, ownRows, type Parties, takeBack } from "./access.ts";
+import { copyRoles, Given, lower, Missing, ownRows, type Parties, type Reads, takeBack } from "./access.ts";
 import { messages } from "./messages.ts";
 import { botsPlugin } from "./plugin.ts";
 import { ProjectStore } from "./projects-server.ts";
@@ -47,6 +51,7 @@ import {
 	BotThreads,
 	BotWork,
 	ChatSide,
+	Held,
 	LINE_MAX,
 	type Started,
 	ThreadAskEntry,
@@ -74,10 +79,10 @@ const Row = obj({
 	at: int({ min: 0 }),
 	session: union([SessionId, nul()]),
 	done: bool(),
-	/** The roles it was given, those it was not, and whether it waits with more than its bot has. */
+	/** The roles it was given, those it was not, and why it waits, if it does. */
 	given: arr(Given),
 	missing: arr(Missing),
-	held: bool(),
+	held: Held,
 	/** How often the plugin changed its access. */
 	changes: int({ min: 0 }),
 });
@@ -100,7 +105,7 @@ export const ThreadStore = botsPlugin.local("thread-store", {
 		/** Stores a start, its title made unique among the bot's; the one that is there for a request asked before. */
 		add: method(Row, Row),
 		change: method(obj({ request: str(), session: SessionId, done: bool() })),
-		setAccess: method(obj({ request: str(), given: arr(Given), missing: opt(arr(Missing)), held: bool() })),
+		setAccess: method(obj({ request: str(), given: arr(Given), missing: opt(arr(Missing)), held: Held })),
 		/** Forgets a start that came to nothing. */
 		drop: method(obj({ request: str() })),
 	},
@@ -122,6 +127,18 @@ const gone = () => invalid("args", "bots: no such start", { message: messages.me
 const REMOVE_TRIES = 20;
 const REMOVE_RETRY_MS = 500;
 
+/** What changes a thread's access, or looks whether it must, goes one at a time for each thread. */
+const turns = new Map<SessionId, Promise<unknown>>();
+function inTurn<T>(thread: SessionId, act: () => Promise<T>): Promise<T> {
+	const mine = (turns.get(thread) ?? Promise.resolve()).then(act, act);
+	const done = mine.finally(() => {
+		if (turns.get(thread) === done) turns.delete(thread);
+	});
+	done.catch(() => undefined);
+	turns.set(thread, done);
+	return mine;
+}
+
 /** The starts under way on this server, by request: asked for again meanwhile, one is waited for. */
 const underWay = new Map<string, Promise<Started>>();
 
@@ -139,8 +156,31 @@ function threads(self: Self<PiRoamPrincipal>) {
 		ctx: Asker,
 	) => asServer(async (root) => act(await root.get(ChatSide, { session }), root), ctx);
 
-	const reads = {
-		placesOf: (session: SessionId, ctx: Asker) => chatSide(session, (side, root) => side.places({}, root), ctx),
+	const isLive = async (workspace: WorkspaceId, ctx: Asker): Promise<boolean> =>
+		(await things.archivedOf({ workspaces: [workspace] }, ctx))[0]?.archived === false;
+	const reads: Reads = {
+		placesOf: (session, ctx) => chatSide(session, (side, root) => side.places({}, root), ctx),
+		rolesAt: (workspace, thing, ctx) =>
+			asServer(async (root) => {
+				const { list } = await root.get(ShareList, { workspace, thing: thing ?? NO_THING });
+				return (await until(list, () => true, root))!.rows;
+			}, ctx),
+		below: (workspace, ctx) =>
+			asServer(async (root) => {
+				const { children } = await root.get(Workspace, { workspace });
+				return (await until(children, () => true, root))!.rows.map(({ workspace, name, leaf, presence }) => ({
+					workspace,
+					name,
+					leaf,
+					private: presence.kind === "present" && presence.access.private,
+				}));
+			}, ctx),
+		thingsIn: (workspace, ctx) =>
+			asServer(async (root) => {
+				const { list } = await root.get(ThingsList, { workspace, kind: NO_KIND, from: "here" });
+				return (await until(list, () => true, root))!.rows.map(({ thing }) => thing);
+			}, ctx),
+		isLive,
 	};
 	/** The parties of a thread's access; the chat is the bot's now, which may have been made again since. */
 	const partiesOf = ({ bot, session }: Row, bots: readonly Bot[]): Parties | undefined => {
@@ -224,10 +264,15 @@ function threads(self: Self<PiRoamPrincipal>) {
 		await chatSide(thread, (side, root) => side.joined({}, root), ctx);
 		const parties = { chat, thread, project };
 		const plan = async (given: readonly Given[]) => {
-			await store.setAccess({ request, given: [...given], held: false }, ctx);
+			await store.setAccess({ request, given: [...given], held: null }, ctx);
 		};
-		const { given, missing } = await copyRoles(reads, parties, plan, ctx);
-		await store.setAccess({ request, given: [...given], missing: [...missing], held: false }, ctx);
+		const missing = await inTurn(thread, async () => {
+			const before = store.threads.value.find((each) => each.request === request)?.given ?? [];
+			const copied = await copyRoles(reads, parties, before, plan, ctx);
+			const held = copied.clean ? null : "more";
+			await store.setAccess({ request, given: [...copied.given], missing: [...copied.missing], held }, ctx);
+			return copied.missing;
+		});
 		// As this plugin's worker made it.
 		const from = begun.from as FromChat | null;
 		// The bot asks from its main chat, and the thread hears it from there.
@@ -300,11 +345,11 @@ function threads(self: Self<PiRoamPrincipal>) {
 			await run(request, true, ctx);
 		else await undo(row, ctx);
 	};
-	return { store, homes, reads, partiesOf, chatSide, run, start, cancel };
+	return { store, homes, isLive, reads, partiesOf, chatSide, run, start, cancel };
 }
 
 /** A start nothing was done of yet. */
-const NEW = { session: null, done: false, given: [], missing: [], held: false, changes: 0 };
+const NEW = { session: null, done: false, given: [], missing: [], held: null, changes: 0 };
 
 export function serveThreadSessions(
 	host: FacetHost<PiRoamPrincipal>,
@@ -358,7 +403,7 @@ export function serveThreadSessions(
 	host.serve(
 		BotThreads,
 		(_params, principal, _admitted, self) => {
-			const { store, reads, partiesOf, run, start } = threads(self);
+			const { store, isLive, reads, partiesOf, run, start } = threads(self);
 			const bots = botsOf(self);
 			const threadOf = (session: SessionId) => {
 				const row = store.threads.value.find((each) => each.session === session);
@@ -406,24 +451,27 @@ export function serveThreadSessions(
 					const rows = await ownRows(reads, session, parties.project, ctx);
 					return rows.map(({ place: { workspace, name }, role }) => ({ workspace, name, role }));
 				},
-				takeBack: async ({ session, workspace }, ctx) => {
-					const { row, parties } = threadOf(session);
-					const left = await takeBack(reads, parties, workspace, ctx);
-					const given = row.given.filter(
-						(each) => left.includes(each.workspace) || (workspace !== null && each.workspace !== workspace),
-					);
-					const held = (await excess(reads, parties, given, ctx)).length > 0;
-					await store.setAccess({ request: row.request, given, held }, ctx);
-					if (left.length > 0) throw mayNot();
-					return null;
-				},
-				lower: async ({ session }, ctx) => {
-					const { row, parties } = threadOf(session);
-					const { given, left } = await lower(reads, parties, row.given, ctx);
-					await store.setAccess({ request: row.request, given: [...given], held: left.length > 0 }, ctx);
-					if (left.length > 0) throw mayNot();
-					return null;
-				},
+				takeBack: ({ session, workspace }, ctx) =>
+					inTurn(session, async () => {
+						const { row, parties } = threadOf(session);
+						const left = await takeBack(reads, parties, workspace, ctx);
+						const given = row.given.filter(
+							(each) => left.includes(each.workspace) || (workspace !== null && each.workspace !== workspace),
+						);
+						// What it still waits for, if anything, its next check finds.
+						await store.setAccess({ request: row.request, given, held: left.length > 0 ? row.held : null }, ctx);
+						if (left.length > 0) throw mayNot();
+						return null;
+					}),
+				lower: ({ session }, ctx) =>
+					inTurn(session, async () => {
+						const { row, parties } = threadOf(session);
+						if (!(await isLive(parties.chat, ctx))) throw mayNot();
+						const { given, clean } = await lower(reads, parties, row.given, ctx);
+						await store.setAccess({ request: row.request, given: [...given], held: clean ? null : "more" }, ctx);
+						if (!clean) throw mayNot();
+						return null;
+					}),
 			};
 		},
 		{ admit: admitOwner },
@@ -431,7 +479,7 @@ export function serveThreadSessions(
 	host.serve(
 		BotWork,
 		({ session }, _principal, _admitted, self) => {
-			const { store, homes, reads, partiesOf, chatSide, run, start, cancel } = threads(self);
+			const { store, homes, isLive, reads, partiesOf, chatSide, run, start, cancel } = threads(self);
 			const bots = botsOf(self);
 			const isChat = (now: readonly Bot[], homed: readonly { readonly bot: string }[]) => {
 				const bot = now.find((each) => each.session === session)?.id;
@@ -476,22 +524,32 @@ export function serveThreadSessions(
 					await cancel(`${session}:${request}`, ctx);
 					return null;
 				},
-				check: async ({ whole }, ctx) => {
-					const row = store.threads.value.find((each) => each.session === session);
-					if (row === undefined || row.given.length === 0) return true;
-					const parties = partiesOf(row, bots.value);
-					if (parties !== undefined && !whole && !row.held && !(await exceeds(parties, row.given, ctx)))
-						return true;
-					// Without its bot there is nothing it could have a copy of.
-					const { given, left } =
-						parties === undefined
-							? { given: row.given, left: row.given }
-							: await lower(reads, parties, row.given, ctx);
-					const held = left.length > 0;
-					if (held !== row.held || given !== row.given)
-						await store.setAccess({ request: row.request, given: [...given], held }, ctx);
-					return !held;
-				},
+				check: (_args, ctx) =>
+					inTurn(session, async () => {
+						const row = store.threads.value.find((each) => each.session === session);
+						const wait = async (held: Held): Promise<boolean> => {
+							if (row !== undefined && row.held !== held)
+								await store.setAccess({ request: row.request, given: row.given, held }, ctx);
+							return held === null;
+						};
+						try {
+							const places = await reads.placesOf(session, ctx);
+							const outside = places.some((each) => ![each.workspace, ...each.above].includes(session));
+							// Most have no role anywhere: there is nothing to compare. One that was Admin may have more than places show.
+							if (!outside && row?.given.some(({ role }) => role === "admin") !== true) return await wait(null);
+							const parties = row === undefined ? undefined : partiesOf(row, bots.value);
+							if (row === undefined || parties === undefined || !(await isLive(parties.chat, ctx)))
+								return await wait("chat");
+							const { given, clean } = await lower(reads, parties, row.given, ctx);
+							const held = clean ? null : "more";
+							if (held !== row.held || given !== row.given)
+								await store.setAccess({ request: row.request, given: [...given], held }, ctx);
+							return clean;
+						} catch (error) {
+							if (ctx.abortSignal?.aborted) throw error;
+							return await wait("unread");
+						}
+					}),
 				tell: async ({ line, request }, ctx) => {
 					const thread = store.threads.value.find((row) => row.session === session);
 					// The bot's chat now: it may have been made again since.

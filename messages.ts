@@ -44,6 +44,9 @@ export const messages = botsPlugin.messages({
 		missing: "Its bot has these too, but whoever started the thread may not pass them on:",
 		heldButton: "Waiting: check access",
 		heldWhy: "It waits: it has more access than its bot has now. It goes on once that is taken back.",
+		heldNoChat:
+			"It waits: its bot's main chat is archived, so there is nothing to compare its access with. It goes on once you restore that chat, or take back all access here.",
+		heldUnread: "It waits: its access could not be read. It looks again every few seconds.",
 		lower: "Take back what is too much",
 		none: "None",
 		viewer: "Viewer",

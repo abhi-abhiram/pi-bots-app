@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "abhi.bots-test-roles",
+	"version": "0.0.1",
+	"title": "Test roles",
+	"description": "For the tests: a role of another plugin, for agents too."
+}

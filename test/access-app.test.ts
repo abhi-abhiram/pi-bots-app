@@ -2,7 +2,13 @@
 import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import { it } from "node:test";
-import { BACKGROUND_CONTEXT as context, Workspace, type WorkspaceId, withTicks } from "@earendil-works/pi-roam/v1";
+import {
+	BACKGROUND_CONTEXT as context,
+	type SessionId,
+	Workspace,
+	type WorkspaceId,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { testModelProvider } from "@earendil-works/pi-roam/v1/testing";
 import { Bots } from "../contract.ts";
@@ -34,10 +40,10 @@ it("shows where a thread has access, takes it back, and says why a restored one 
 		const { session } = await page.as(by, async (ctx) =>
 			(await ctx.get(Bots, {})).make({ name: "Melina", model }, ctx),
 		);
-		const role = (workspace: WorkspaceId, given: "editor" | undefined) =>
+		const role = (workspace: WorkspaceId, given: "editor" | undefined, of: SessionId = session) =>
 			page.as(by, async (ctx) => {
 				const share = withTicks(await ctx.get(Workspace, { workspace }), "share")!;
-				const party = { kind: "agent", session } as const;
+				const party = { kind: "agent", session: of } as const;
 				await (given === undefined ? share.unsetRole({ party }, ctx) : share.setRole({ party, role: given }, ctx));
 			});
 		await role(sync, "editor");
@@ -73,10 +79,10 @@ it("shows where a thread has access, takes it back, and says why a restored one 
 		// Archived, its bot loses the role, and Pi Roam's own Restore brings the thread's back.
 		const thread = await page.asServer(async (ctx) => (await ctx.get(ThreadStore, {})).threads.value[0]!.session!);
 		const home = await page.asServer(async (ctx) => (await ctx.get(ProjectStore, {})).homes.value[0]!.project);
-		const archive = (archived: boolean) =>
+		const archive = (archived: boolean, workspace: SessionId = thread) =>
 			page.as(by, async (ctx) => {
 				const move = withTicks(await ctx.get(Workspace, { workspace: home }), "move")!;
-				await move.archiveWorkspace({ workspace: thread, archived }, ctx);
+				await move.archiveWorkspace({ workspace, archived }, ctx);
 			});
 		const address = await browser.evaluate<string>("location.pathname.split('/-/')[0]");
 		await archive(true);
@@ -96,6 +102,20 @@ it("shows where a thread has access, takes it back, and says why a restored one 
 		await shows("It has no access outside its bot's project.");
 		await press("Close");
 		await until("it goes on", `document.body.innerText.includes("Two.")`);
+
+		// With the main chat archived there is nothing to compare a role with.
+		await role(sync, "editor", thread);
+		await archive(true, session);
+		await browser.size(DESKTOP);
+		await say("And now?");
+		await until("it waits again", `${named("Waiting: check access")} !== undefined`);
+		await browser.size(PHONE);
+		await press("Waiting: check access");
+		await shows("It waits: its bot's main chat is archived");
+		await shot("3-waits-no-chat-phone");
+		await press("Take back access to Workspace Sync");
+		await press("Close");
+		await until("it goes on again", `${named("Waiting: check access")} === undefined`);
 		await browser.size(DESKTOP);
 	} finally {
 		await page.close();

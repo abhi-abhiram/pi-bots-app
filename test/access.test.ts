@@ -2,18 +2,27 @@
 // back, and checked after Pi Roam's own Restore before the thread does anything.
 import assert from "node:assert/strict";
 import { after, before, it } from "node:test";
+import { fileURLToPath } from "node:url";
 import {
 	BACKGROUND_CONTEXT as context,
+	type KindName,
+	NO_THING,
 	Request,
 	type SessionId,
+	ShareList,
+	type ThingId,
+	until,
+	uuidv7,
 	Workspace,
 	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { AgentConversation, ROOT_MAIN } from "@earendil-works/pi-roam/v1/sessions";
 import { person } from "@earendil-works/pi-roam/v1/testing";
-import { BotThreads } from "../sessions-contract.ts";
+import { BotThreads, BotWork } from "../sessions-contract.ts";
+import { ThreadStore } from "../sessions-server.ts";
 import { type BotsWorld, botsWorld, pause } from "./bots-world.ts";
+import { Moderator } from "./roles/contract.ts";
 import { run, type World } from "./world.ts";
 
 let b: BotsWorld;
@@ -22,7 +31,7 @@ let me: WorkspaceId;
 let sync: WorkspaceId;
 let secret: WorkspaceId;
 before(async () => {
-	b = await botsWorld();
+	b = await botsWorld([fileURLToPath(new URL("roles", import.meta.url))]);
 	({ w, me, sync } = b);
 	secret = await w.project(me, "Secret");
 });
@@ -141,7 +150,7 @@ it("makes a restored thread wait until its role is taken back, where the bot los
 	await w.archive(project, thread, false);
 	assert.equal(await w.roleOf(sync, thread), "editor", "Pi Roam's Restore brought it back");
 	await w.say(thread, "Make one");
-	await w.eventually("it waiting", async () => (await rowOf(thread)).held);
+	await w.eventually("it waiting", async () => (await rowOf(thread)).held === "more");
 	await pause(3_000);
 	assert.equal(await requests(thread), 1, "its model was not asked");
 	assert.ok(!(await b.names(sync)).includes("By Waits"));
@@ -149,7 +158,7 @@ it("makes a restored thread wait until its role is taken back, where the bot los
 	assert.equal(await w.roleOf(sync, thread), undefined);
 	await w.answered(thread, 2);
 	assert.ok(!(await b.names(sync)).includes("By Waits"), "it had no role any more");
-	assert.equal((await rowOf(thread)).held, false);
+	assert.equal((await rowOf(thread)).held, null);
 });
 
 it("can be stopped while it waits, and waits again", async () => {
@@ -158,7 +167,7 @@ it("can be stopped while it waits, and waits again", async () => {
 	await w.unsetRole(sync, session);
 	await w.archive(project, thread, false);
 	await w.say(thread, "Make one");
-	await w.eventually("it waiting", async () => (await rowOf(thread)).held);
+	await w.eventually("it waiting", async () => (await rowOf(thread)).held === "more");
 	await w.as(w.by, async (ctx) => {
 		const chat = withTicks(await ctx.get(AgentConversation, { session: thread, conversation: ROOT_MAIN }), "stop")!;
 		await chat?.abort?.(ctx);
@@ -181,7 +190,7 @@ it("lets a restored thread that is Admin there give the role up itself, before i
 	await w.answered(thread, 2);
 	assert.equal(await w.roleOf(sync, thread), "viewer", "no more than its bot");
 	assert.ok(!(await b.names(sync)).includes("By Drops"));
-	assert.equal((await rowOf(thread)).held, false);
+	assert.equal((await rowOf(thread)).held, null);
 });
 
 it("checks before a run goes on that was under way when its thread was archived", async () => {
@@ -195,8 +204,11 @@ it("checks before a run goes on that was under way when its thread was archived"
 	await w.archive(project, thread, true);
 	await w.unsetRole(sync, session);
 	await w.archive(project, thread, false);
-	await w.answers(thread);
-	await w.eventually("it waiting", async () => (await rowOf(thread)).held);
+	// Its old worker may still be ending: the new one starts with the next that asks it.
+	await w.eventually("it waiting", async () => {
+		await w.answers(thread).catch(() => undefined);
+		return (await rowOf(thread)).held === "more";
+	});
 	await pause(8_000);
 	assert.ok(!(await b.names(sync)).includes("By Midway"));
 	await lower(thread);
@@ -222,4 +234,194 @@ it("leaves a role alone that someone gave the thread by hand", async () => {
 	await w.answered(thread, 2);
 	assert.deepEqual(await access(thread), ["Secret viewer", "Sync admin"]);
 	assert.ok((await b.names(sync)).includes("By Hand"));
+});
+
+/** Every role that the agents of `session` have at `workspace` while `act` runs. */
+const rolesDuring = async (workspace: WorkspaceId, session: SessionId, act: () => Promise<unknown>) => {
+	const seen: (string | undefined)[] = [];
+	let over = false;
+	await w.as(w.by, async (ctx) => {
+		const { list } = await ctx.get(ShareList, { workspace, thing: NO_THING });
+		const watching = until(
+			list,
+			({ rows }) => {
+				if (!over) seen.push(rows.find(({ party }) => party.kind === "agent" && party.session === session)?.role);
+				return over;
+			},
+			ctx,
+		);
+		await act();
+		over = true;
+		// One more change ends the watching.
+		await w.setRole(workspace, session, "viewer");
+		await watching;
+	});
+	return seen;
+};
+
+it("never raises a thread's role where one is taken back, for a script that runs on", async () => {
+	const code = `await tools.bash({ command: "sleep 6" });
+		return await tools.pi__sessions__session__make({ workspace: "${sync}", name: "By Raised", shared: true })`;
+	const { session } = await b.bot("Raised", [run(code), "Tried."]);
+	await w.setRole(me, session, "editor");
+	await w.setRole(sync, session, "viewer");
+	const { session: thread } = await b.start(session, "Work");
+	await w.eventually("it at work", async () => JSON.stringify(await w.entries(thread)).includes("sleep 6"));
+	await takeBack(thread, sync);
+	assert.equal(await w.roleOf(sync, thread), undefined);
+	assert.deepEqual(await access(thread), ["Me editor"]);
+	await w.answered(thread);
+	assert.ok(!(await b.names(sync)).includes("By Raised"));
+});
+
+it("never raises it for a moment while all is taken back", async () => {
+	const { session } = await b.bot("Moment", ["ok"]);
+	await w.setRole(me, session, "editor");
+	await w.setRole(sync, session, "viewer");
+	const { session: thread } = await b.start(session, "Work");
+	const seen = await rolesDuring(sync, thread, () => takeBack(thread));
+	assert.ok(!seen.includes("editor") && seen.at(-1) === undefined, JSON.stringify(seen));
+});
+
+it("lets a role go only where the caller may, and says so", async () => {
+	const { session } = await b.bot("Above", ["ok"]);
+	await w.setRole(me, session, "admin");
+	const { session: thread } = await b.start(session, "Work");
+	await w.setRole(sync, thread, "viewer");
+	// Admin from above passes None: nothing taken back there would hold.
+	await takeBack(thread);
+	assert.equal(await w.roleOf(sync, thread), undefined, "with what the Admin above had hidden");
+	assert.equal(await w.roleOf(me, thread), undefined);
+});
+
+it("sees a place that the bot is kept out of since, at the thread's next request", async () => {
+	const { session } = await b.bot("Below", ["ok", makeIn(secret, "By Below"), "Tried."]);
+	await w.setRole(me, session, "editor");
+	const { session: thread } = await b.start(session, "Work");
+	await w.answered(thread);
+	await w.setRole(secret, session, "none");
+	await w.say(thread, "Make one");
+	await w.eventually("it waiting", async () => (await rowOf(thread)).held === "more");
+	await lower(thread);
+	await w.answered(thread, 2);
+	assert.ok(!(await b.names(secret)).includes("By Below"));
+	assert.equal(await w.roleOf(secret, thread), undefined);
+	assert.equal(await w.roleOf(me, thread), "editor", "and only there");
+});
+
+it("sees one that was archived when the thread started", async () => {
+	const old = await w.project(me, "Old");
+	const { session } = await b.bot("Returned", ["ok", makeIn(old, "By Returned"), "Tried."]);
+	await w.setRole(me, session, "editor");
+	await w.setRole(old, session, "none");
+	await w.archive(me, old, true);
+	const { session: thread } = await b.start(session, "Work");
+	await w.answered(thread);
+	await w.archive(me, old, false);
+	await w.say(thread, "Make one");
+	await w.eventually("it waiting", async () => (await rowOf(thread)).held === "more");
+	await lower(thread);
+	await w.answered(thread, 2);
+	assert.ok(!(await b.names(old)).includes("By Returned"));
+});
+
+const store = <T>(act: (it: Awaited<ReturnType<typeof getStore>>, ctx: Ctx) => Promise<T>) =>
+	w.asServer(async (ctx) => act(await getStore(ctx), ctx));
+const getStore = (ctx: Ctx) => ctx.get(ThreadStore, {});
+/** What this thread's worker asks before each request to its model. */
+const check = (thread: SessionId) =>
+	w.as(w.agentsOf(thread), async (ctx) => (await ctx.get(BotWork, { session: thread })).check({}, ctx));
+
+it("takes back what a start gave before it was cut off, where the bot lost it meanwhile", async () => {
+	const { id, session, project } = await b.bot("Cut", ["ok"]);
+	const made = await w.session(project, "Cut off", ["ok"], false);
+	const request = uuidv7();
+	const start = { bot: id, chat: session, request: `${w.by.person}:${request}`, title: "Cut off", text: "Work" };
+	const by = { person: w.by.person, name: "P", at: Date.now(), session: made, done: false };
+	const given = [{ workspace: sync, role: "editor" as const }];
+	await store((it, ctx) => it.add({ ...start, ...by, given, missing: [], held: null, changes: 0 }, ctx));
+	await w.setRole(sync, made, "editor");
+	await b.resume(request);
+	assert.equal(await w.roleOf(sync, made), undefined);
+	assert.deepEqual((await rowOf(made)).given, []);
+});
+
+it("counts what an Admin thread set for itself as the plugin's, also on a single thing", async () => {
+	const { session, thread } = await threadWith("Selfish", "admin");
+	const inner = await w.project(sync, "Inner");
+	const kind = "abhi.bots-test-roles.forum" as KindName;
+	const thing = await w.as(w.by, async (ctx) => {
+		const maker = withTicks(await ctx.get(Workspace, { workspace: inner }), "make")!;
+		return (await maker.makeThing({ kind, name: "Forum", input: {} }, ctx)).thing;
+	});
+	const agents = w.agentsOf(thread);
+	const onThing = async () =>
+		w.as(w.by, async (ctx) => {
+			const { list } = await ctx.get(ShareList, { workspace: inner, thing: thing as ThingId });
+			const { rows } = (await until(list, () => true, ctx))!;
+			return rows.some(({ party, rowHere }) => rowHere && party.kind === "agent" && party.session === thread);
+		});
+	await w.as(agents, async (ctx) => {
+		const share = withTicks(await ctx.get(Workspace, { workspace: inner }), "share")!;
+		const party = { kind: "agent", session: thread } as const;
+		await share.setRole({ party, role: "admin", thing }, ctx);
+		await share.setRole({ party, role: "admin" }, ctx);
+	});
+	await w.unsetRole(sync, thread);
+	await w.unsetRole(sync, session);
+	assert.equal(await w.roleOf(inner, thread), "admin");
+	assert.equal(await onThing(), true);
+	await w.say(thread, "Make one");
+	await w.answered(thread, 2);
+	assert.equal(await w.roleOf(inner, thread), undefined);
+	assert.equal(await onThing(), false);
+});
+
+it("waits and says why where its bot's chat is archived, and gives up nothing by itself", async () => {
+	const { session, project, thread } = await threadWith("Orphan", "admin");
+	await w.archive(project, session, true);
+	await w.say(thread, "Make one");
+	await w.eventually("it waiting", async () => (await rowOf(thread)).held === "chat");
+	assert.equal(await w.roleOf(sync, thread), "admin");
+	assert.equal(await requests(thread), 1);
+	await w.archive(project, session, false);
+	await w.answered(thread, 2);
+	assert.equal((await rowOf(thread)).held, null);
+});
+
+it("lets no thread go on whose access nothing is known of", async () => {
+	const { thread } = await threadWith("Unknown", "editor");
+	assert.equal(await check(thread), true);
+	await store(async (it, ctx) => it.drop({ request: (await rowOf(thread)).request }, ctx));
+	assert.equal(await check(thread), false);
+	await w.unsetRole(sync, thread);
+	assert.equal(await check(thread), true, "without a role there is nothing to know");
+});
+
+it("copies no role of another plugin, and names it", async () => {
+	const { session } = await b.bot("Moderates", ["ok"]);
+	const extra = Moderator.name;
+	const party = { kind: "agent", session } as const;
+	await w.as(w.by, async (ctx) => {
+		const place = await ctx.get(Workspace, { workspace: sync });
+		await withTicks(place, "make")!.makeThing(
+			{ kind: "abhi.bots-test-roles.forum" as KindName, name: "F", input: {} },
+			ctx,
+		);
+		const share = withTicks(place, "share")!;
+		await share.setRole({ party, role: "viewer" }, ctx);
+		await share.setRoleExtra({ party, extra, on: true }, ctx);
+	});
+	const { session: thread, missing } = await b.start(session, "Work");
+	assert.deepEqual(
+		missing.map(({ name, role }) => [name, role]),
+		[[`Sync (${extra})`, "viewer"]],
+	);
+	assert.deepEqual(await access(thread), ["Sync viewer"]);
+	const extras = await w.as(w.by, async (ctx) => {
+		const { list } = await ctx.get(ShareList, { workspace: sync, thing: NO_THING });
+		const { rows } = (await until(list, () => true, ctx))!;
+		return rows.find((row) => row.party.kind === "agent" && row.party.session === thread)?.extras;
+	});
+	assert.deepEqual(extras, []);
 });

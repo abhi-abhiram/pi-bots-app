@@ -30,6 +30,13 @@ export const LINE_MAX = 240;
 
 const Title = str({ min: 1, max: 80 });
 
+/**
+ * Why a thread waits; `null` where it doesn't. It has `more` access than its bot, which it may not give up itself; or its
+ * access can't be compared, as the bot's `chat` is archived or gone, or can't be read (`unread`).
+ */
+export const Held = union([nul(), oneOf("more", "chat", "unread")]);
+export type Held = Static<typeof Held>;
+
 /** A thread as the page lists it. `session` is `null` until it is made, `done` false while its start is under way. */
 export const BotThread = obj({
 	bot: str(),
@@ -41,8 +48,7 @@ export const BotThread = obj({
 	mine: union([RequestKey, nul()]),
 	/** The bot's roles it did not get. */
 	missing: arr(Missing),
-	/** It waits, since it has more access than its bot, which it may not give up itself. */
-	held: bool(),
+	held: Held,
 	/** Rises with each change the plugin made to its access. */
 	changes: int({ min: 0 }),
 });
@@ -90,12 +96,12 @@ export const BotWork = botsPlugin.remote("bot-work", {
 		resume: method(obj({})),
 		/** Ends a start that its person stopped the bot in. */
 		cancel: method(obj({ request: RequestKey })),
-		/** A thread's line to the main chat, once for each `request`. */
 		/**
-		 * Whether a thread has no more access than its bot. What is more, its agents give up as far as they may; what
-		 * they may not, a person takes back (`BotThreads.lower`). `whole`: all it reaches, not only where it was given a role.
+		 * Whether a thread may go on: it has no more access than its bot, over all it reaches. What is more, its agents give
+		 * up as far as they may; what they may not, a person takes back (`BotThreads.lower`).
 		 */
-		check: method(obj({ whole: bool() }), bool()),
+		check: method(obj({}), bool()),
+		/** A thread's line to the main chat, once for each `request`. */
 		tell: method(obj({ line: str({ min: 1 }), request: RequestKey })),
 	},
 });

@@ -4,6 +4,11 @@ A [Pi Roam](https://pi.dev) plugin for bots of your own. A bot is one chat that 
 
 - **New bot**: in the sidebar until you have one, and always in the command menu. You give it a name, and tell it in its
   chat what you want from it. The chat is an ordinary session, pinned, so it is one row in the sidebar.
+- **Its project**: each bot has one, in the top-level project "Bots", with its memory as the folder. The bot's agents are
+  Admin there, and in no other place by that.
+- **Give it a project**: in the chat of a bot from before. It moves the chat, with all that was said, and first names what
+  the chat would no longer have there: a model login, a rule or anything else that came from its old place. Until you go
+  on, nothing is made, stored or moved.
 - **Start thread**: beside Send. What you typed becomes a thread that works beside the chat, also while the bot is
   answering there. It starts with the bot's memory, your text, and the chat's last messages as background (at most six,
   each cut at 1,500 characters). It takes text only, no files or mentions; a prompt template (`/name`) is filled in as

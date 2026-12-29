@@ -9,6 +9,7 @@ import {
 	type ComposerButtonProps,
 	type EntryRendererProps,
 	useOpenConversation,
+	WorkingMark,
 } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useRef, useState } from "react";
 import styles from "./bots.module.css";
@@ -101,6 +102,16 @@ function MarkSeen({ held, session, conversation }: InBotProps) {
 	return null;
 }
 
+/** Pi Roam's own sign of a working agent, which is decorative: named here. */
+export function ThreadWorking() {
+	const { t } = useMessages(messages);
+	return (
+		<span role="img" aria-label={t("working")} className={styles.working}>
+			<WorkingMark working />
+		</span>
+	);
+}
+
 const STATES = {
 	working: "working",
 	new: "newResult",
@@ -133,7 +144,11 @@ export function ThreadCard({ entry, session }: EntryRendererProps<{ conversation
 		>
 			<span className={styles.cardHead}>
 				<Text className={styles.title}>{title}</Text>
-				<Text className={thread?.state === "new" ? styles.fresh : styles.quiet}>{state}</Text>
+				{thread?.state === "working" ? (
+					<ThreadWorking />
+				) : (
+					<Text className={thread?.state === "new" ? styles.fresh : styles.quiet}>{state}</Text>
+				)}
 			</span>
 			<Text className={styles.quiet}>{thread?.state === "working" ? t("workingWhy") : result}</Text>
 		</Card>

@@ -11,6 +11,7 @@ import styles from "./bots.module.css";
 import { useBots } from "./bots-data.ts";
 import { messages } from "./messages.ts";
 import { botsPlugin } from "./plugin.ts";
+import { ThreadWorking } from "./thread-parts.tsx";
 import { type Thread, useThreads } from "./threads-data.ts";
 
 const RECENT = 6;
@@ -32,7 +33,6 @@ function BotThreads({ session, name }: { readonly session: SessionId; readonly n
 	const links = useLinks();
 	const threads = useThreads(session);
 	if (threads === undefined || threads.length === 0) return null;
-	const words = (state: Thread["state"]) => (state === "done" ? undefined : t(state === "new" ? "isNew" : state));
 	return (
 		<SideNavigation.Root aria-labelledby={label}>
 			<SideNavigation.Group aria-labelledby={label} role="group">
@@ -50,7 +50,7 @@ function BotThreads({ session, name }: { readonly session: SessionId; readonly n
 							>
 								<span className={styles.railThread}>
 									<span className={styles.title}>{title}</span>
-									<span className={state === "new" ? styles.fresh : styles.quiet}>{words(state)}</span>
+									<State state={state} />
 								</span>
 							</SideNavigation.Link>
 						</SideNavigation.Item>
@@ -59,6 +59,13 @@ function BotThreads({ session, name }: { readonly session: SessionId; readonly n
 			</SideNavigation.Group>
 		</SideNavigation.Root>
 	);
+}
+
+function State({ state }: { readonly state: Thread["state"] }) {
+	const { t } = useMessages(messages);
+	if (state === "done") return null;
+	if (state === "working") return <ThreadWorking />;
+	return <span className={state === "new" ? styles.fresh : styles.quiet}>{t(state === "new" ? "isNew" : state)}</span>;
 }
 
 /** Pinned is 10, the places 50. */

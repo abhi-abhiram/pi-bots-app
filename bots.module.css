@@ -73,6 +73,12 @@
 	white-space: nowrap;
 }
 
+.working {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+}
+
 .fresh {
 	flex: none;
 	font-weight: 600;

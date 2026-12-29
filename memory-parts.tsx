@@ -1,6 +1,7 @@
 // A bot's memory in its panel: what it starts every chat with, its notes, and its latest saves, each to change or take
 // back.
 import { Button, Heading, Stack, Text, TextArea } from "@earendil-works/elanor-react";
+import type { Context } from "@earendil-works/pi-roam/v1";
 import { ErrorLine, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import styles from "./bots.module.css";
@@ -18,12 +19,12 @@ export function MemoryParts({ bot, held }: { readonly bot: Bot; readonly held: B
 	);
 	useEffect(() => void load(), [load]);
 	if (memory === undefined) return <ErrorLine text={error} />;
-	const change = (call: (ref: BotsHeld["plain"], ctx: Parameters<Parameters<typeof run>[0]>[0]) => Promise<unknown>) =>
+	const change = (call: (ref: BotsHeld["plain"], ctx: Context) => Promise<unknown>) =>
 		run(async (ctx) => {
 			await call(held.plain, ctx);
 			setMemory(await held.plain.memory({ bot: bot.id }, ctx));
 		});
-	const write = (note: string, was: string) => async (text: string) =>
+	const write = (note: string) => async (was: string, text: string) =>
 		(await change((ref, ctx) => ref.write({ bot: bot.id, note, was, text }, ctx))).kind === "done";
 	const lines = (notes: readonly Note[]) =>
 		notes.map((note) => (
@@ -31,7 +32,7 @@ export function MemoryParts({ bot, held }: { readonly bot: Bot; readonly held: B
 				key={note.name}
 				note={note}
 				pending={pending}
-				onWrite={write(note.name, note.text)}
+				onWrite={write(note.name)}
 				onForget={() => change((ref, ctx) => ref.forget({ bot: bot.id, note: note.name }, ctx))}
 			/>
 		));
@@ -46,7 +47,7 @@ export function MemoryParts({ bot, held }: { readonly bot: Bot; readonly held: B
 					text={memory.index}
 					shown={profileOf(memory.index) || t("onlyNotes")}
 					pending={pending}
-					onWrite={write(INDEX, memory.index)}
+					onWrite={write(INDEX)}
 				/>
 			</Part>
 			<Part title={t("notes")} why={notes.length === 0 ? t("noNotes") : t("notesWhy")}>
@@ -78,7 +79,7 @@ export function MemoryParts({ bot, held }: { readonly bot: Bot; readonly held: B
 }
 
 /** The index without its title and the notes' lines, which the page lists below, in plain text. */
-export const profileOf = (index: string): string =>
+const profileOf = (index: string): string =>
 	index
 		.replace(/^# .*$/m, "")
 		.replace(/^## Index$/m, "")
@@ -105,7 +106,7 @@ function Part({ title, why, children }: PartProps) {
 type NoteLineProps = {
 	readonly note: Note;
 	readonly pending: boolean;
-	readonly onWrite: (text: string) => Promise<boolean>;
+	readonly onWrite: OnWrite;
 	readonly onForget: () => void;
 };
 
@@ -133,29 +134,39 @@ function NoteLine({ note: { name, about, text }, pending, onWrite, onForget }: N
 	);
 }
 
+/** Saves `text` over `was`, the text the edit began from; answers whether it was saved. */
+type OnWrite = (was: string, text: string) => Promise<boolean>;
+
 type EditableProps = {
 	readonly name: string;
 	readonly text: string;
 	/** What to read instead of `text`. */
 	readonly shown?: string;
 	readonly pending: boolean;
-	readonly onWrite: (text: string) => Promise<boolean>;
+	readonly onWrite: OnWrite;
 	readonly children?: ReactNode;
 };
 
-/** A text to read, and to edit in place; `onWrite` answers whether it was saved, and the draft stays until it is. */
+/**
+ * A text to read, and to edit in place; the draft stays until it is saved. It keeps the text it began from: `text` may
+ * have been read again since, and saving over that would lose what the bot wrote meanwhile.
+ */
 function Editable({ name, text, shown = text, pending, onWrite, children }: EditableProps) {
 	const { t } = useMessages(messages);
-	const [draft, setDraft] = useState<string>();
-	const save = async (next: string) => {
-		if (await onWrite(next)) setDraft(undefined);
+	const [draft, setDraft] = useState<{ readonly was: string; readonly text: string }>();
+	const save = async (was: string, next: string) => {
+		if (await onWrite(was, next)) setDraft(undefined);
 	};
 	if (draft === undefined)
 		return (
 			<Stack gap="small" align="stretch">
 				<p className={styles.text}>{shown.trim()}</p>
 				<Stack direction="row" gap="small">
-					<Button hierarchy="secondary" aria-label={t("editNote", name)} onClick={() => setDraft(text)}>
+					<Button
+						hierarchy="secondary"
+						aria-label={t("editNote", name)}
+						onClick={() => setDraft({ was: text, text })}
+					>
 						{t("edit")}
 					</Button>
 					{children}
@@ -167,15 +178,15 @@ function Editable({ name, text, shown = text, pending, onWrite, children }: Edit
 			<TextArea
 				className={styles.field}
 				aria-label={t("editNote", name)}
-				value={draft}
-				onValueChange={setDraft}
+				value={draft.text}
+				onValueChange={(next: string) => setDraft({ was: draft.was, text: next })}
 				onKeyDown={(event) => {
 					// Escape would close the panel and lose what was typed.
 					if (event.key === "Escape") event.stopPropagation();
 				}}
 			/>
 			<Stack direction="row" gap="small">
-				<Button hierarchy="primary" pending={pending} onClick={() => save(draft)}>
+				<Button hierarchy="primary" pending={pending} onClick={() => save(draft.was, draft.text)}>
 					{t("save")}
 				</Button>
 				<Button hierarchy="tertiary" onClick={() => setDraft(undefined)}>

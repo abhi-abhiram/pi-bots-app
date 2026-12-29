@@ -18,6 +18,11 @@ A [Pi Roam](https://pi.dev) plugin for bots of your own. A bot is one chat that 
 - **The bot starts threads too**, with a tool of the plugin, when you ask it or the work is long. A thread starts none.
 - **Access**: a thread gets a copy of the roles the bot has outside its own project, whoever starts it. See
   [Access](#access).
+- **Moving a topic**: tell the bot to move one to a thread. The thread starts with those messages word for word, their images
+  and files, and the bot's note, and has the same access as any thread. The chat still shows them, but the bot no longer
+  has them in mind there. **Undo**, on the card, gives them back; what was said since stays, and the thread keeps its copy.
+  At most 40,000 characters move, an image counting for 6,000; what is older stays, and the thread says so. The card comes
+  once the bot has answered. Where the topic can't move, it stays in the chat, which says so.
 - **What comes back**: a thread tells the main chat its result in one short line, which the bot reads with your next message
   and does not answer. Where it says nothing itself, that is the start of its first answer.
 - **In the sidebar**, below Pinned: the threads that ask for you, which start, work, need you, failed or have an answer you

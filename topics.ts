@@ -74,5 +74,5 @@ export function againText(topic: TopicSpan): string {
 	const words = topic.said.map(({ who, text }) => `${who === "person" ? "Person" : "You"}: ${text}`).join("\n\n");
 	const kept = words.length > AGAIN_MAX ? `(The beginning is left out.)\n…${words.slice(-AGAIN_MAX)}` : words;
 	const day = new Date(topic.said[0]?.at ?? 0).toISOString().slice(0, 10);
-	return `The person went back to a topic from ${day}. This is what was said in it. Go on from here when they write; don't answer this message.\n\n<earlier_topic>\n${kept}\n</earlier_topic>`;
+	return `The person went back to a thread from ${day}. This is what was said in it. Go on from here when they write; don't answer this message.\n\n<earlier_topic>\n${kept}\n</earlier_topic>`;
 }

@@ -1,4 +1,4 @@
-// A bot in the coding app in a real browser: made, chatted with over several topics, and its memory changed. Set `SHOTS`
+// A bot in the coding app in a real browser: made, chatted with over several threads, and its memory changed. Set `SHOTS`
 // to a folder to keep screenshots.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -26,7 +26,7 @@ async function pluginCopy(): Promise<string> {
 const started = Date.now();
 const step = (what: string) => console.log(`${((Date.now() - started) / 1000).toFixed(0)}s ${what}`);
 
-it("makes a bot, cuts its chat into topics, and changes what it remembers", async () => {
+it("makes a bot, cuts its chat into threads, and changes what it remembers", async () => {
 	const repository = await botsRepository();
 	const copy = await pluginCopy();
 	const page = await openPage(
@@ -82,7 +82,7 @@ it("makes a bot, cuts its chat into topics, and changes what it remembers", asyn
 		await press("Make bot");
 		await until(
 			"its chat",
-			`document.querySelector("[role=dialog]") === null && ${named("New topic")} !== undefined`,
+			`document.querySelector("[role=dialog]") === null && ${named("New thread")} !== undefined`,
 		);
 		assert.match(await readFile(join(repository, "melina", "AGENTS.md"), "utf8"), /^# Melina/);
 		await until("one row in the sidebar", `${rows} === 1`);
@@ -92,12 +92,12 @@ it("makes a bot, cuts its chat into topics, and changes what it remembers", asyn
 		await shows("First.");
 		await say("Nothing fancy");
 		await shows("Second.");
-		await press("New topic");
-		await press("Undo new topic");
-		await shows("New topic undone");
+		await press("New thread");
+		await press("Undo new thread");
+		await shows("New thread undone");
 		await say("And by train?");
 		await shows("First.", 2);
-		await press("New topic");
+		await press("New thread");
 		await until("the mark", `document.querySelectorAll('[data-transcript-entry="abhi.bots.topic"]').length === 2`);
 		await say("Move my long run to Sunday");
 		await shows("First.", 3);
@@ -105,12 +105,12 @@ it("makes a bot, cuts its chat into topics, and changes what it remembers", asyn
 		assert.equal(await browser.evaluate(`document.querySelectorAll('nav [aria-current="page"]').length`), 1);
 		await shot("chat");
 
-		await press("Past topics");
-		await until("both topics", `${named("Continue “Plan two days in Lisbon”")} !== undefined`);
+		await press("Past threads");
+		await until("both threads", `${named("Continue “Plan two days in Lisbon”")} !== undefined`);
 		await browser.evaluate(`document.querySelector("input[type=search]").focus()`);
 		await browser.call("Input.insertText", { text: "by train" });
 		await until("the match", `${count("And by train?")} >= 2 && ${count("Move my long run")} === 1`);
-		await shot("past-topics");
+		await shot("past-threads");
 		await browser.evaluate(
 			`[...document.querySelectorAll("button")].find((e) => e.innerText.startsWith("Plan two days")).click()`,
 		);
@@ -152,12 +152,12 @@ it("makes a bot, cuts its chat into topics, and changes what it remembers", asyn
 
 		await browser.size({ width: 390, height: 844, phone: true });
 		await page.open(await browser.evaluate<string>("location.pathname.split('/-/')[0] + '?app=pi.coding.app'"));
-		await until("the phone's chat", `${named("New topic")} !== undefined`);
+		await until("the phone's chat", `${named("New thread")} !== undefined`);
 		assert.equal(await browser.evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
 		await shot("chat-phone");
-		await press("Past topics");
-		await until("the topics", `${named("Continue “Move my long run to Sunday”")} !== undefined`);
-		await shot("past-topics-phone");
+		await press("Past threads");
+		await until("the threads", `${named("Continue “Move my long run to Sunday”")} !== undefined`);
+		await shot("past-threads-phone");
 	} finally {
 		await page.close(context);
 		await rm(copy, { recursive: true, force: true });

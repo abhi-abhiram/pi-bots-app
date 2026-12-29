@@ -229,9 +229,14 @@ function threads(self: Self<PiRoamPrincipal>) {
 	};
 	/** Ends a start that nothing can come of any more; the thread where it is archived, as the list shows it then. */
 	const ended = async (row: Row, ctx: Asker): Promise<Started | undefined> => {
-		const { request, chat, session, title } = row;
+		const { request, chat, session, title, moves } = row;
 		const rows = await things.archivedOf({ workspaces: [chat, ...(session === null ? [] : [session])] }, ctx);
 		const archived = new Map(rows.map(({ workspace, archived }) => [workspace, archived]));
+		if (moves) {
+			// The chat, which has the messages, ends it (`cancel`), and they stay there.
+			if ((session === null || archived.get(session) === false) && archived.get(chat) === false) return undefined;
+			throw invalid("args", "bots: its thread was archived or deleted meanwhile");
+		}
 		if (session !== null && archived.get(session) === true) {
 			await store.change({ request, session, done: true }, ctx);
 			return { session, title, missing: row.missing };
@@ -350,11 +355,25 @@ function threads(self: Self<PiRoamPrincipal>) {
 		if (known === undefined) await store.add({ ...asked, ...NEW, moves: moved !== undefined, at: Date.now() }, ctx);
 		return run(asked.request, known !== undefined, ctx, moved);
 	};
-	/** Ends the start `request`, which its person stopped; one whose thread was asked already goes on. */
+	/** Puts the thread of a move that gives up away, with what it was given, or removes it where that is nothing. */
+	const giveUp = async (row: Row, ctx: Asker): Promise<void> => {
+		const { request, session, bot } = row;
+		const rows = session === null ? [] : await things.archivedOf({ workspaces: [session] }, ctx);
+		if (session === null || rows.length === 0) return undo(row, ctx);
+		if (rows[0]?.archived === false) {
+			if (!(await chatSide(session, (side, root) => side.used({}, root), ctx))) return undo(row, ctx);
+			const project = homes.value.find((home) => home.bot === bot)?.project;
+			const place = project === undefined ? undefined : await ctx.get(Workspace, { workspace: project });
+			await withTicks(place, "move")?.archiveWorkspace({ workspace: session, archived: true }, ctx);
+		}
+		await store.change({ request, session, done: true }, ctx);
+	};
+	/** Ends the start `request`, which its person stopped or which gives up; one whose thread was asked already goes on. */
 	const cancel = async (request: string, ctx: Asker): Promise<void> => {
 		await underWay.get(request)?.catch(() => undefined);
 		const row = store.threads.value.find((each) => each.request === request);
 		if (row === undefined || row.done) return;
+		if (row.moves) return giveUp(row, ctx);
 		const { session } = row;
 		if (session !== null && (await chatSide(session, (side, root) => side.used({}, root), ctx)))
 			await run(request, true, ctx);

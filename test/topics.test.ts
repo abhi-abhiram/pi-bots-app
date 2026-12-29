@@ -11,12 +11,14 @@ import { callAnswer } from "@earendil-works/pi-roam/v1/testing";
 import type { EntryRecord } from "@earendil-works/pi-roam/v1/worker";
 import {
 	BotThreads,
+	BotWork,
 	ChatSide,
 	ThreadAskEntry,
 	ThreadBackEntry,
 	ThreadMovedEntry,
 	ThreadStayedEntry,
 } from "../sessions-contract.ts";
+import { ThreadStore } from "../sessions-server.ts";
 import { type BotsWorld, botsWorld, pause } from "./bots-world.ts";
 import { run, type World } from "./world.ts";
 
@@ -200,4 +202,84 @@ it("takes a message's image and file along, and brings them back after a summary
 	await cameBack(session);
 	const [back] = await b.entriesOf(session, ThreadBackEntry);
 	assert.match(JSON.stringify(back?.model), has, "as text, with what came with it");
+});
+
+it("brings all of a topic back where a summary took its place between the pick and the landing", async () => {
+	const file = join(w.folder, `go-${uuidv7()}`);
+	const wait = callAnswer("bash", { command: `until [ -e "${file}" ]; do sleep 0.1; done` });
+	const topic = move(["And the trains", "By train"]);
+	const { session, project } = await b.bot("Summed", [
+		"Green tea.",
+		"By train.",
+		"Noted.",
+		topic,
+		wait,
+		"Moved.",
+		"SUMMARY one",
+		"SUMMARY two",
+	]);
+	for (const [n, text] of ["Which tea?", "And the trains?", `Long ${"word ".repeat(24_000)}`].entries()) {
+		await w.say(session, text);
+		await w.answered(session, n + 1);
+	}
+	await w.say(session, "Move the trains");
+	await w.eventually("the thread", async () => (await b.names(project)).includes("Trains"));
+	await w.as(w.by, async (ctx) => {
+		const chat = await ctx.get(AgentConversation, { session, conversation: ROOT_MAIN });
+		await withTicks(chat, "configure")!.compact({}, ctx);
+	});
+	await writeFile(file, "");
+	await landed(session);
+	const kinds = (await w.entries(session)).map(({ kind }) => kind);
+	assert.ok(kinds.indexOf("pi.compaction") < kinds.indexOf(ThreadMovedEntry.kind), kinds.join(" "));
+	await undo(session, await outOf(session));
+	await cameBack(session);
+	const [back] = await b.entriesOf(session, ThreadBackEntry);
+	assert.match(JSON.stringify(back?.model), /is back in this chat[\s\S]*And the trains\?[\s\S]*By train\./);
+});
+
+it("ends a move whose half-made thread was archived: the topic stays, and no start is left", async () => {
+	const { session, project } = await talked("Givesup", [move(["And the trains", "By train"]), "Moved."]);
+	const row = async () => (await b.stored()).find(({ chat }) => chat === session);
+	await w.say(session, "Move the trains");
+	let made: SessionId | null | undefined;
+	while (!made) {
+		made = (await row())?.session;
+		await pause(5);
+	}
+	// Refused while it is still being made.
+	const put = () =>
+		w.archive(project, made!, true).then(
+			() => true,
+			() => false,
+		);
+	while (!(await put())) await pause(5);
+	assert.equal((await row())?.done, false, "still half made");
+	await w.eventually("it said", async () => (await b.entriesOf(session, ThreadStayedEntry)).length === 1, 60);
+	assert.deepEqual(await b.entriesOf(session, ThreadMovedEntry), []);
+	assert.match(await b.contextOf(session), /And the trains[\s\S]*By train/);
+	assert.equal((await row())?.done, true, "listed as archived, not as starting");
+});
+
+it("puts the thread of a move away that gives up, with what it was given", async () => {
+	const { id, session, project } = await b.bot("Away", ["Hello."]);
+	const thread = await w.session(project, "Half", ["ok"], false);
+	const entry = { request: "topic:x", kind: "abhi.bots.from-chat", data: {}, parts: [{ type: "text", text: "Said" }] };
+	await w.asServer(async (ctx) => (await ctx.get(ChatSide, { session: thread })).write(entry, ctx));
+	const start = {
+		bot: id,
+		chat: session,
+		request: `${session}:move:1`,
+		title: "Half",
+		text: "",
+		person: null,
+		name: "",
+	};
+	const rest = { moves: true, at: Date.now(), session: thread, done: false, given: [], missing: [], held: null };
+	await w.asServer(async (ctx) => (await ctx.get(ThreadStore, {})).add({ ...start, ...rest, changes: 0 }, ctx));
+	await w.as(w.agentsOf(session), async (ctx) =>
+		(await ctx.get(BotWork, { session })).cancel({ request: "move:1" }, ctx),
+	);
+	assert.deepEqual(await b.names(project), ["Away"]);
+	assert.equal((await b.stored()).find((row) => row.session === thread)?.done, true);
 });

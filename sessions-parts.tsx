@@ -2,6 +2,7 @@
 // what keeps the threads right while the page is open. The thread itself is an ordinary session.
 import { Button, Card, Marker, Text } from "@earendil-works/elanor-react";
 import { MyMarks, type SessionId } from "@earendil-works/pi-roam/v1";
+import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { ReadAt } from "@earendil-works/pi-roam/v1/sessions";
 import { ErrorLine, useAction, useHeld, useLinks, useMessages } from "@earendil-works/pi-roam/v1/web";
 import type { EntryRendererProps } from "@earendil-works/pi-roam/v1/web/transcript";
@@ -9,7 +10,7 @@ import { useEffect, useState } from "react";
 import styles from "./bots.module.css";
 import { messages } from "./messages.ts";
 import { type SessionThread, useSessionThread, useThreadsHeld } from "./sessions-data.ts";
-import { Background, ThreadMark } from "./thread-parts.tsx";
+import { Background, ThreadCard, ThreadMark } from "./thread-parts.tsx";
 import type { FromChat } from "./threads-contract.ts";
 
 const NONE = [] as const;
@@ -50,19 +51,12 @@ export const LineCard = ({ entry }: EntryRendererProps<CardData & { line: string
 	<ThreadLink data={entry.data} line={entry.data.line} />
 );
 
-/** Where a topic left the chat: its thread's card, and Undo. */
-export function MovedCard({
-	entry,
-	committed,
-	session,
-}: EntryRendererProps<CardData & { count: number; copied: number }>) {
-	const { t } = useMessages(messages);
-	const { count, copied, title } = entry.data;
+/** Undoing the move that entry `at` of the chat made; `undone` is known once it was read. */
+function useUndo(session: SessionId, at: number | undefined) {
 	const held = useThreadsHeld();
 	const action = useAction(held);
 	const { overlap } = action;
 	const [undone, setUndone] = useState<boolean>();
-	const at = committed?.id;
 	useEffect(() => {
 		if (held === undefined || at === undefined) return;
 		let current = true;
@@ -79,27 +73,62 @@ export function MovedCard({
 		const done = await action.run((ctx) => held.plain.undoMove({ session, entry: at }, ctx));
 		if (done.kind === "done") setUndone(true);
 	};
+	return { undone, undo, pending: action.pending, error: action.error };
+}
+
+/** Where a topic left the chat: its thread's card, and Undo. */
+export function MovedCard({
+	entry,
+	committed,
+	session,
+}: EntryRendererProps<CardData & { count: number; copied: number }>) {
+	const { t } = useMessages(messages);
+	const { count, copied, title } = entry.data;
+	const { undone, undo, pending, error } = useUndo(session, committed?.id);
 	const line = undone ? t("moveUndone") : count === 0 ? t("copiedOut", copied) : t("movedOut", count);
 	return (
 		<div className={styles.ask}>
 			<ThreadLink data={entry.data} line={line} />
-			{undone === false && count > 0 && (
-				<Button
-					className={styles.undo}
-					hierarchy="tertiary"
-					aria-label={t("undoMove", title)}
-					pending={action.pending}
-					onClick={undo}
-				>
-					{t("undo")}
-				</Button>
-			)}
-			<ErrorLine text={action.error} />
+			{undone === false && count > 0 && <UndoButton title={title} pending={pending} undo={undo} />}
+			<ErrorLine text={error} />
 		</div>
 	);
 }
 
-export function BackMark({ entry }: EntryRendererProps<CardData>) {
+type UndoProps = { readonly title: string; readonly pending: boolean; readonly undo: () => void };
+function UndoButton({ title, pending, undo }: UndoProps) {
+	const { t } = useMessages(messages);
+	return (
+		<Button
+			className={styles.undo}
+			hierarchy="tertiary"
+			aria-label={t("undoMove", title)}
+			pending={pending}
+			onClick={undo}
+		>
+			{t("undo")}
+		</Button>
+	);
+}
+
+/** The same for a topic that moved to a thread beside the chat, from the version before threads were sessions. */
+export function OldMovedCard(
+	props: EntryRendererProps<{ conversation: ConversationKey; title: string; count: number }>,
+) {
+	const { t } = useMessages(messages);
+	const { count, title } = props.entry.data;
+	const { undone, undo, pending, error } = useUndo(props.session, props.committed?.id);
+	return (
+		<div className={styles.ask}>
+			<ThreadCard {...props} waits />
+			<Text className={styles.quiet}>{undone ? t("moveUndone") : t("movedOut", count)}</Text>
+			{undone === false && <UndoButton title={title} pending={pending} undo={undo} />}
+			<ErrorLine text={error} />
+		</div>
+	);
+}
+
+export function BackMark({ entry }: EntryRendererProps<{ title: string }>) {
 	const { t } = useMessages(messages);
 	return (
 		<Marker.Root>

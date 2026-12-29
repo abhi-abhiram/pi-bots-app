@@ -21,10 +21,10 @@ import {
 	ThreadMovedEntry,
 	ThreadStayedEntry,
 } from "./sessions-contract.ts";
-import { AskNote, BackMark, LineCard, MovedCard, SessionCard, StayedMark } from "./sessions-parts.tsx";
+import { AskNote, BackMark, LineCard, MovedCard, OldMovedCard, SessionCard, StayedMark } from "./sessions-parts.tsx";
 import { FromChatNote, ResultMark, StartThreadButton, TakenBackMark, ThreadCard, TopicMark } from "./thread-parts.tsx";
 import { THREADS_SECTION } from "./thread-rail.tsx";
-import { FromChatEntry, ThreadEntry, ThreadResultEntry } from "./threads-contract.ts";
+import { FromChatEntry, OldBackEntry, OldMovedEntry, ThreadEntry, ThreadResultEntry } from "./threads-contract.ts";
 import { ThreadsButton, ThreadsPanel } from "./threads-panel.tsx";
 
 export default defineFacet((_host, self) => {
@@ -43,6 +43,8 @@ export default defineFacet((_host, self) => {
 	entryRenderer(self, ThreadAskEntry, AskNote);
 	entryRenderer(self, ThreadMovedEntry, MovedCard);
 	entryRenderer(self, ThreadBackEntry, BackMark);
+	entryRenderer(self, OldMovedEntry, OldMovedCard);
+	entryRenderer(self, OldBackEntry, BackMark);
 	entryRenderer(self, ThreadStayedEntry, StayedMark);
 	entryRenderer(self, ThreadEntry, ThreadCard);
 	entryRenderer(self, ThreadResultEntry, ResultMark);

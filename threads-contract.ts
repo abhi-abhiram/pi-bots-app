@@ -55,6 +55,12 @@ type ThreadData = { conversation: ConversationKey; title: string };
 export const ThreadEntry = botsPlugin.entry<ThreadData>("thread");
 /** In the main chat, what a thread answered: the bot reads it there, the person on the thread's card. */
 export const ThreadResultEntry = botsPlugin.entry<ThreadData>("thread-result");
+/**
+ * In a main chat, where `count` messages left its context for a thread beside it, a subagent, and where they came back:
+ * from the version before threads were sessions (fd95c6e). No longer written but by a move or an undo that was under way.
+ */
+export const OldMovedEntry = botsPlugin.entry<ThreadData & { count: number }>("thread-moved");
+export const OldBackEntry = botsPlugin.entry<ThreadData>("thread-back");
 /** What a thread starts with from the main chat: messages as background, or a topic's own (`moved`) with a note on it. */
 export type FromChat = {
 	moved: boolean;

@@ -173,7 +173,12 @@ const STATES = {
 	stopped: "stopped",
 } as const satisfies Record<Thread["state"], string>;
 
-export function ThreadCard({ entry, session }: EntryRendererProps<{ conversation: ConversationKey; title: string }>) {
+type ThreadCardProps = EntryRendererProps<{ conversation: ConversationKey; title: string }> & {
+	/** With no answer yet and nothing under way, it waits for the person: a topic moved to it. */
+	readonly waits?: boolean;
+};
+
+export function ThreadCard({ entry, session, waits = false }: ThreadCardProps) {
 	const { t } = useMessages(messages);
 	const { conversation, title } = entry.data;
 	const open = useOpenConversation();
@@ -182,7 +187,9 @@ export function ThreadCard({ entry, session }: EntryRendererProps<{ conversation
 	const thread = threads?.find((each) => each.conversation === conversation);
 	const result = useResult(bot?.held, session, conversation, thread);
 	// Not among the threads though they are known: archived.
-	const state = threads === undefined ? "" : t(thread === undefined ? "putAway" : STATES[thread.state]);
+	const waiting = waits && (thread?.state === "done" || thread?.state === "new") && result === "";
+	const state =
+		threads === undefined ? "" : t(thread === undefined ? "putAway" : waiting ? "waiting" : STATES[thread.state]);
 	return (
 		<Card
 			className={styles.card}

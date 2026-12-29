@@ -39,11 +39,14 @@ import {
 	defineDocFamily,
 	defineExtension,
 	defineTask,
+	type EntryId,
+	type EntryRecord,
 	GenerationTask,
 	hook,
 	hookTask,
 	LiveDoc,
 	type TaskId,
+	type Tx,
 	WorkerRuntime,
 } from "@earendil-works/pi-roam/v1/worker";
 import {
@@ -58,10 +61,12 @@ import {
 import { Expansion } from "@earendil-works/pi-roam/v1/worker/mentions";
 import { messages } from "./messages.ts";
 import { botsPlugin } from "./plugin.ts";
+import { backEntry, isQuiet, oldMovedEntry, QUIET_MS } from "./thread-move.ts";
 import { lastSaid } from "./thread-talk.ts";
 import {
 	type FromChat,
 	FromChatEntry,
+	OldBackEntry,
 	oneLine,
 	quoted,
 	startOf,
@@ -97,9 +102,10 @@ export const Anchor = defineTask<null, { phase: "done" }, null>({
 
 /**
  * The title of a thread a person started, empty in any other conversation, whose reports are the subagents plugin's; and
- * the task that ended its newest run the main chat was told had no answer.
+ * the task that ended its newest run the main chat was told had no answer. `move`: which entries of the main chat moved to
+ * it, in the version that moved topics to threads like these (fd95c6e).
  */
-const ThreadDoc = defineDoc<{ title: string; told?: TaskId }>({
+const ThreadDoc = defineDoc<{ title: string; told?: TaskId; move?: { drop: EntryId[]; undone: boolean } }>({
 	kind: botsPlugin.id("thread"),
 	version: 1,
 	scope: "conversation",
@@ -133,20 +139,28 @@ const written = (kind: string, data: { conversation: string; title: string }, te
 const registered = (now: SessionSettings | undefined | null, conversation: ConversationKey): boolean =>
 	now?.known === true && now.conversations.get(conversation)?.name !== undefined;
 
-/** `text`: what it is asked, by `author`; none: it waits for the person.  */
+/**
+ * `text`: what it is asked, by `author`; none: it waits for the person. `drop`: what moves to it out of the main chat. No
+ * new one has either: they are of a move that was under way when the plugin was updated.
+ */
 type Delivery = {
 	thread: ConversationId;
 	title: string;
 	text?: string;
 	author?: InputAuthor;
 	from?: FromChat;
+	drop?: EntryId[];
 	/** As stored before `author`. */
 	person?: string;
 	name?: string;
 };
 
 /** What a thread reads of the messages it starts with. */
-function fromChatText({ messages }: FromChat): string {
+function fromChatText({ moved, messages, leftOut, note }: FromChat): string {
+	if (moved) {
+		const left = leftOut === 0 ? "" : ` (${leftOut} older messages did not fit and stayed there.)`;
+		return `The person moved this topic here from the main chat. What was said about it there, word for word:${left}\n\n<messages>\n${quoted(messages)}\n</messages>\n\nYour note on it:\n${note}\n\nGo on from here when the person writes or you are given something to do; don't answer this.`;
+	}
 	return `Background: the last messages of the main chat, from before this thread was started. They are not your task; use them only to understand it.\n\n<background>\n${quoted(messages)}\n</background>`;
 }
 
@@ -192,13 +206,22 @@ export const delivery = ({ settings, harness }: Sources) =>
 					return { status: "running", checkpoint: { phase: "card" } };
 				}, context);
 			},
-			card: async ({ input: { thread, title, text } }, runtime, context) => {
+			card: async ({ input: { thread, title, text, from, drop } }, runtime, context) => {
 				const known = (await until(settings, (now) => now?.known === true, context)) as KnownSettings;
-				const main = (await runtime.conversation(conversationId(known.main), context))!;
+				const chat = conversationId(known.main);
+				const main = (await runtime.conversation(chat, context))!;
 				const data = { conversation: conversationKey(thread), title };
 				const card = `The person started the thread “${title}”, which works on this beside you. Don't do it here, and don't answer this.\n\n${text}`;
+				if (drop !== undefined) await main.waitForIdle(context);
 				await runtime.commit(async (tx) => {
-					await main.admit(tx, written(ThreadEntry.kind, data, card, runtime.now()));
+					if (drop === undefined) await main.admit(tx, written(ThreadEntry.kind, data, card, runtime.now()));
+					else {
+						if (!(await isQuiet(tx, chat)))
+							return { status: "sleeping", checkpoint: { phase: "card" }, until: runtime.now() + QUIET_MS };
+						const moved = { ...data, count: from?.messages.length ?? 0 };
+						(await tx.doc(ThreadDoc, thread)).move = { drop, undone: false };
+						await main.admit(tx, await oldMovedEntry(tx, chat, moved, drop, runtime.now()));
+					}
 					return { status: "terminal", outcome: { status: "completed", result: null } };
 				}, context);
 			},
@@ -206,6 +229,43 @@ export const delivery = ({ settings, harness }: Sources) =>
 		abort: (_task, runtime, context) =>
 			runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
 	});
+
+/** Brings back to the main chat, its conversation, what the version before moved to a thread, once the chat is quiet. */
+const OldBack = defineTask<{ thread: ConversationId; mark: EntryId }, { phase: "land" }, null>({
+	name: botsPlugin.id("thread-back-task"),
+	version: 1,
+	initial: () => ({ phase: "land" }),
+	phases: {
+		land: async ({ input: { thread, mark } }, runtime, context) => {
+			const main = (await runtime.conversation(runtime.conversationId, context))!;
+			await main.waitForIdle(context);
+			await runtime.commit(async (tx) => {
+				if (!(await isQuiet(tx, main.id)))
+					return { status: "sleeping", checkpoint: { phase: "land" }, until: runtime.now() + QUIET_MS };
+				const { title, move } = await tx.doc(ThreadDoc, thread);
+				const as = { kind: OldBackEntry.kind, data: { conversation: conversationKey(thread), title } };
+				await main.admit(tx, await backEntry(tx, main.id, as, move?.drop ?? [], mark, runtime.now()));
+				return { status: "terminal", outcome: { status: "completed", result: null } };
+			}, context);
+		},
+	},
+	abort: (_task, runtime, context) =>
+		runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
+});
+
+type OldMark = EntryRecord & { readonly data: { readonly conversation: ConversationKey } };
+/** Undoes a move of the version before; `mark` is the entry that took the messages out. */
+export async function undoOldMove(tx: Tx, mark: OldMark): Promise<void> {
+	const thread = conversationId(mark.data.conversation);
+	const { move } = await tx.doc(ThreadDoc, thread);
+	if (move === undefined) throw invalid("args", "bots: nothing moved there", { message: messages.message("gone") });
+	if (move.undone) return;
+	move.undone = true;
+	const own = { ownership: { kind: "conversation" }, conversationId: mark.conversationId, background: true } as const;
+	await tx.createTask(OldBack, { thread, mark: mark.id }, own);
+}
+export const oldMoveUndone = async (tx: Tx, mark: OldMark): Promise<boolean> =>
+	(await tx.doc(ThreadDoc, conversationId(mark.data.conversation))).move?.undone === true;
 
 /** Tells the main chat, once, that a thread's run ended without an answer; nothing for any other conversation. */
 async function tellEnd(
@@ -376,7 +436,7 @@ export function serveThreads(host: FacetHost<PiRoamPrincipal>): void {
 		self.contribute(HarnessPlugins, [
 			defineExtension({
 				name: botsPlugin.id("threads"),
-				tasks: [Anchor, delivery({ settings, harness }), Report],
+				tasks: [Anchor, delivery({ settings, harness }), Report, OldBack],
 				hooks: [
 					hook(GenerationTask, {
 						afterRun: async (run, api, context) => {

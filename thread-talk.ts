@@ -10,7 +10,7 @@ import {
 	type UserMessage,
 } from "@earendil-works/pi-roam/v1/worker";
 import { ThreadBackEntry, ThreadLineEntry, ThreadMovedEntry } from "./sessions-contract.ts";
-import { quote, startOf, ThreadResultEntry } from "./threads-contract.ts";
+import { OldBackEntry, OldMovedEntry, quote, startOf, ThreadResultEntry } from "./threads-contract.ts";
 
 type Extra = Exclude<UserMessage["content"], string>[number];
 
@@ -114,8 +114,11 @@ const sizeOf = ({ text, extras }: Said): number =>
 function movedAway({ entries }: ContextView): ReadonlySet<number> {
 	const away = new Set<number>();
 	for (const entry of entries) {
-		if (ThreadMovedEntry.is(entry)) for (const { target } of entry.edits ?? []) away.add(target);
-		if (ThreadBackEntry.is(entry)) for (const { target } of entry.edits ?? []) away.delete(target);
+		if (ThreadMovedEntry.is(entry)) for (const id of entry.data.drop) away.add(id);
+		if (ThreadBackEntry.is(entry)) for (const id of entry.data.drop) away.delete(id);
+		// From before, by the entries they changed alone.
+		if (OldMovedEntry.is(entry)) for (const { target } of entry.edits ?? []) away.add(target);
+		if (OldBackEntry.is(entry)) for (const { target } of entry.edits ?? []) away.delete(target);
 	}
 	return away;
 }

@@ -74,6 +74,7 @@ export const messages = botsPlugin.messages({
 		ownChat: "A chat of its own. You can keep chatting here.",
 		asks: "Needs you",
 		working: "Working",
+		waiting: "Waits for you",
 		newResult: "New result",
 		isNew: "New",
 		done: "Done",

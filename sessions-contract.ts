@@ -158,10 +158,15 @@ type ThreadData = { session: SessionId; title: string };
 export const ThreadCardEntry = botsPlugin.entry<ThreadData>("thread-session");
 /** In the main chat, a line from a thread. */
 export const ThreadLineEntry = botsPlugin.entry<ThreadData & { line: string }>("thread-line");
-/** In the main chat, where `count` messages left its context for a thread, which was given `copied`. */
-export const ThreadMovedEntry = botsPlugin.entry<ThreadData & { count: number; copied: number }>("thread-moved-out");
+/**
+ * In the main chat, where `count` messages left its context for a thread, which was given `copied`. `drop`: all entries
+ * that moved, also those a summary had replaced by then, which its edits don't reach.
+ */
+export const ThreadMovedEntry = botsPlugin.entry<ThreadData & { count: number; copied: number; drop: number[] }>(
+	"thread-moved-out",
+);
 /** In the main chat, where those messages came back to its context. */
-export const ThreadBackEntry = botsPlugin.entry<ThreadData>("thread-moved-back");
+export const ThreadBackEntry = botsPlugin.entry<ThreadData & { drop: number[] }>("thread-moved-back");
 /** In the main chat, where a topic was to move and could not. */
 export const ThreadStayedEntry = botsPlugin.entry<{ title: string; why: string }>("thread-stayed");
 /** A thread's first message: what was asked, and the background it came with. */

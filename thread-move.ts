@@ -4,6 +4,7 @@
 // Such an entry lands only while the chat is quiet: neither answering, so no answer changes under way, nor writing a
 // summary, which would have read the chat before the edits and take their place after them.
 import { arr, type Context, described, int, invalid, obj, opt, type SessionId, str } from "@earendil-works/pi-roam/v1";
+import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import {
 	type ConversationId,
 	type EntryId,
@@ -12,8 +13,9 @@ import {
 	type Tx,
 } from "@earendil-works/pi-roam/v1/worker";
 import { answered, defineTool } from "@earendil-works/pi-roam/v1/worker/harness";
-import { THREADS_NAMESPACE, ThreadBackEntry, ThreadMovedEntry, ThreadStayedEntry } from "./sessions-contract.ts";
+import { THREADS_NAMESPACE, type ThreadBackEntry, ThreadMovedEntry, ThreadStayedEntry } from "./sessions-contract.ts";
 import { quotedWhole, type Said, saidIn } from "./thread-talk.ts";
+import { type OldBackEntry, OldMovedEntry } from "./threads-contract.ts";
 
 /** How long to wait for a summary being written before looking again. */
 export const QUIET_MS = 500;
@@ -29,16 +31,17 @@ const userMessage = (text: string, now: number) => ({
 	timestamp: now,
 });
 
-/** `count` messages left the chat for the thread, which was given `copied`. */
+/** `count` messages left the chat for the thread, which was given `copied`; `drop` is all that moved. */
 export type Moved = {
 	readonly session: SessionId;
 	readonly title: string;
 	readonly count: number;
 	readonly copied: number;
+	readonly drop: EntryId[];
 };
 
-/** What takes `drop` out of the chat's context, a line in the place of those in `stub`, and says so there. */
-export function movedEntry(moved: Moved, drop: readonly EntryId[], stub: readonly EntryId[], now: number) {
+/** What takes `near` out of the chat's context, a line in the place of those in `stub`, and says so there. */
+export function movedEntry(moved: Moved, near: readonly EntryId[], stub: readonly EntryId[], now: number) {
 	const { title, count } = moved;
 	const line =
 		count === 0
@@ -51,7 +54,7 @@ export function movedEntry(moved: Moved, drop: readonly EntryId[], stub: readonl
 			kind: ThreadMovedEntry.kind,
 			data: moved,
 			model: [userMessage(line, now)],
-			edits: drop.map((target) =>
+			edits: near.map((target) =>
 				stub.includes(target)
 					? { target, action: "replace" as const, messages: placed }
 					: { target, action: "omit" as const },
@@ -66,14 +69,43 @@ export async function inReach(tx: Tx, chat: ConversationId, drop: readonly Entry
 	return drop.filter((id) => id >= from);
 }
 
+/** The same for a thread beside the chat, as the version before wrote it. */
+export async function oldMovedEntry(
+	tx: Tx,
+	chat: ConversationId,
+	moved: { readonly conversation: ConversationKey; readonly title: string; readonly count: number },
+	drop: readonly EntryId[],
+	now: number,
+) {
+	const line = `A topic moved from this chat to the thread “${moved.title}”: go on with it there, not here. An earlier summary may still mention it. For your information; don't answer this.`;
+	const near = await inReach(tx, chat, drop);
+	return {
+		type: "write" as const,
+		entry: {
+			kind: OldMovedEntry.kind,
+			data: moved,
+			model: [userMessage(line, now)],
+			edits: near.map((target) => ({ target, action: "omit" as const })),
+		},
+	};
+}
+
+/** An entry that says that a topic is back: of a thread that is a session, or of one beside the chat. */
+export type BackAs =
+	| {
+			readonly kind: typeof ThreadBackEntry.kind;
+			readonly data: { session: SessionId; title: string; drop: EntryId[] };
+	  }
+	| { readonly kind: typeof OldBackEntry.kind; readonly data: { conversation: ConversationKey; title: string } };
+
 /**
- * The entry that brings `drop` back: each to its place, as it was; those a summary has left behind since, which no edit
+ * The entry `as` that brings `drop` back: each to its place, as it was; those a summary has left behind since, which no edit
  * reaches, as text. `mark` is the entry that took them out, whose line goes.
  */
 export async function backEntry(
 	tx: Tx,
 	chat: ConversationId,
-	{ session, title }: Pick<Moved, "session" | "title">,
+	as: BackAs,
 	drop: readonly EntryId[],
 	mark: EntryId,
 	now: number,
@@ -87,7 +119,7 @@ export async function backEntry(
 		if (near.has(id)) edits.push({ target: id, action: "replace" as const, messages: entry.model ?? [] });
 		else behind.push(...[saidIn(entry) ?? []].flat());
 	}
-	const back = `The topic of the thread “${title}” is back in this chat. The thread is still there, and may have gone on. For your information; don't answer this.`;
+	const back = `The topic of the thread “${as.data.title}” is back in this chat. The thread is still there, and may have gone on. For your information; don't answer this.`;
 	const content =
 		behind.length === 0
 			? [{ type: "text" as const, text: back }]
@@ -95,8 +127,7 @@ export async function backEntry(
 	return {
 		type: "write" as const,
 		entry: {
-			kind: ThreadBackEntry.kind,
-			data: { session, title },
+			...as,
 			model: [{ role: "user" as const, content, timestamp: now }],
 			edits: [...(near.has(mark) ? [{ target: mark, action: "omit" as const }] : []), ...edits],
 		},

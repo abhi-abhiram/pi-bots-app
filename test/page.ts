@@ -1,8 +1,14 @@
 // The coding app in a headless browser, as the owner, and what tests do and look for there. Set `SHOTS` to a folder to keep
 // screenshots.
 import { setTimeout as sleep } from "node:timers/promises";
-import { type Ctx, BACKGROUND_CONTEXT as context, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
+import {
+	type Ctx,
+	BACKGROUND_CONTEXT as context,
+	type PiRoamPrincipal,
+	SIGN_IN_STORAGE,
+} from "@earendil-works/pi-roam/v1";
 import { Things } from "@earendil-works/pi-roam/v1/server";
+import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { openPage, owner, TEST_MODEL_PROVIDER } from "@earendil-works/pi-roam/v1/testing";
 
 export const DESKTOP = { width: 1280, height: 800, phone: false };
@@ -13,7 +19,8 @@ export async function codingPage(plugins: readonly string[]) {
 		{ plugins: [...plugins, TEST_MODEL_PROVIDER], as: owner, viewport: DESKTOP, idleMs: 60_000 },
 		context,
 	);
-	const { browser, server } = page;
+	const { browser } = page;
+	let { server } = page;
 	const started = Date.now();
 	const step = (what: string) => console.log(`${((Date.now() - started) / 1000).toFixed(0)}s ${what}`);
 	const shot = async (name: string) => {
@@ -79,7 +86,23 @@ export async function codingPage(plugins: readonly string[]) {
 		pressEnter,
 		fits,
 		open: (path: string) => page.open(path),
-		close: () => page.close(context),
+		/** Restarts the server, as for an update of its plugins, and signs in again. */
+		restart: async () => {
+			server = await server.restart(context);
+			const who = { person: by.person, name: by.name, provider: "test", subject: by.person, label: "Test" };
+			const { token } = await asServer(async (ctx) =>
+				(await ctx.get(SignIns, {})).issue({ ...who, kind: "browser" }, ctx),
+			);
+			await browser.open(`http://127.0.0.1:${server.port}/_pi-roam/signed-in`);
+			await browser.evaluate(`localStorage.setItem(${JSON.stringify(SIGN_IN_STORAGE)}, ${JSON.stringify(token)})`);
+		},
+		/** Opens a path after a restart. */
+		openAgain: (path: string) => browser.open(`http://127.0.0.1:${server.port}${path}`),
+		close: async () => {
+			await page.close(context);
+			// The one it started with ended with the restart.
+			if (server !== page.server) await server.close(context);
+		},
 	};
 }
 export type CodingPage = Awaited<ReturnType<typeof codingPage>>;

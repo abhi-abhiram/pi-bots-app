@@ -68,11 +68,13 @@ import {
 	Started,
 	THREAD_INTRO,
 	THREADS_NAMESPACE,
+	ThreadBackEntry,
 	ThreadMovedEntry,
 } from "./sessions-contract.ts";
 import { backEntry, inReach, isQuiet, movedEntry, moveTool, QUIET_MS, stayedEntry } from "./thread-move.ts";
 import { lastSaid, planMove, quotedWhole } from "./thread-talk.ts";
-import { type FromChat, oneLine, ThreadText } from "./threads-contract.ts";
+import { type FromChat, OldMovedEntry, oneLine, ThreadText } from "./threads-contract.ts";
+import { oldMoveUndone, undoOldMove } from "./threads-worker.ts";
 
 /** How long filling in a prompt template may take. */
 const EXPAND_MS = 10_000;
@@ -200,7 +202,7 @@ type MoveInput = {
 type MovePhase =
 	| { phase: "thread"; tries: number }
 	| { phase: "land"; session: SessionId; title: string }
-	| { phase: "stay"; why: string };
+	| { phase: "stay"; why: string; tries: number };
 
 const MOVING = botsPlugin.id("thread-session-move");
 
@@ -230,7 +232,7 @@ const moving = (sources: Sources) =>
 					const tries = checkpoint.tries + 1;
 					// What this plugin refuses stays refused; anything else may pass.
 					if (tries >= MOVE_TRIES || made.startsWith("bots: "))
-						return { status: "running", checkpoint: { phase: "stay", why: made } };
+						return { status: "running", checkpoint: { phase: "stay", why: made, tries: 0 } };
 					return {
 						status: "sleeping",
 						checkpoint: { phase: "thread", tries },
@@ -247,14 +249,39 @@ const moving = (sources: Sources) =>
 					// What a summary has replaced since the bot picked it is out already, and not ours to bring back.
 					const near = await inReach(tx, chat.id, input.drop);
 					const { session, title } = checkpoint;
-					const moved = { session, title, count: input.count, copied: input.from.messages.length };
+					const moved = {
+						session,
+						title,
+						count: input.count,
+						copied: input.from.messages.length,
+						drop: input.drop,
+					};
 					await chat.admit(tx, movedEntry(moved, near, input.stub, runtime.now()));
 					return { status: "terminal", outcome: { status: "completed", result: null } };
 				}, context);
 			},
 			stay: async ({ input, state: { checkpoint } }, runtime, context) => {
 				const chat = (await runtime.conversation(runtime.conversationId, context))!;
+				// Its start ends too, or it would show as starting for good.
+				const ended = await asked(
+					sources,
+					(work, root) => work.cancel({ request: input.request }, root),
+					context,
+				).then(
+					() => true,
+					(error: unknown) => {
+						if (context.abortSignal?.aborted) throw error;
+						return false;
+					},
+				);
 				await runtime.commit(async (tx) => {
+					const tries = checkpoint.tries + 1;
+					if (!ended && tries < MOVE_TRIES)
+						return {
+							status: "sleeping",
+							checkpoint: { ...checkpoint, tries },
+							until: runtime.now() + tries * MOVE_RETRY_MS,
+						};
 					await chat.admit(tx, stayedEntry(input.title, checkpoint.why, runtime.now()));
 					return { status: "terminal", outcome: { status: "completed", result: null } };
 				}, context);
@@ -288,8 +315,10 @@ const Back = defineTask<{ mark: EntryId }, { phase: "land" }, null>({
 					return { status: "sleeping", checkpoint: { phase: "land" }, until: runtime.now() + QUIET_MS };
 				const entry = await tx.entry(mark);
 				if (ThreadMovedEntry.is(entry)) {
-					const drop = (entry.edits ?? []).map(({ target }) => target);
-					const back = await backEntry(tx, chat.id, entry.data, drop, mark, runtime.now());
+					const { session, title } = entry.data;
+					const drop = entry.data.drop as EntryId[];
+					const as = { kind: ThreadBackEntry.kind, data: { session, title, drop } };
+					const back = await backEntry(tx, chat.id, as, drop, mark, runtime.now());
 					(await tx.doc(BackDoc, String(mark), null)).undone = true;
 					await chat.admit(tx, back);
 				}
@@ -561,6 +590,7 @@ export function serveSessionsWorker(host: FacetHost<PiRoamPrincipal>): void {
 					const { open, chat } = await chatOf(sources, ctx);
 					await open.durable.commit(async (tx) => {
 						const mark = await tx.entry(entry as EntryId);
+						if (OldMovedEntry.is(mark) && mark.conversationId === chat.id) return undoOldMove(tx, mark);
 						if (!ThreadMovedEntry.is(mark) || mark.conversationId !== chat.id)
 							throw invalid("args", "bots: nothing moved there", { message: messages.message("gone") });
 						if (await isBack(tx, entry)) return;
@@ -575,7 +605,10 @@ export function serveSessionsWorker(host: FacetHost<PiRoamPrincipal>): void {
 				},
 				moveUndone: async ({ entry }, ctx) => {
 					const { open } = await chatOf(sources, ctx);
-					return open.durable.commit((tx) => isBack(tx, entry), ctx);
+					return open.durable.commit(async (tx) => {
+						const mark = await tx.entry(entry as EntryId);
+						return OldMovedEntry.is(mark) ? oldMoveUndone(tx, mark) : isBack(tx, entry);
+					}, ctx);
 				},
 			};
 		},

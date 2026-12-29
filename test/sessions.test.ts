@@ -18,7 +18,7 @@ import { ThreadStore } from "../sessions-server.ts";
 import { type BotsWorld, botsWorld, pause } from "./bots-world.ts";
 import { run, type World } from "./world.ts";
 
-const NEW = { done: false };
+const NEW = { done: false, given: [], missing: [], held: false, changes: 0 };
 
 let b: BotsWorld;
 let w: World;
@@ -120,7 +120,7 @@ it("takes the chat that was made and not stored, and leaves the person's own of 
 	const made = await w.session(project, "Hotel", ["Hello."], false);
 	const request = uuidv7();
 	const row = { bot: id, chat: session, request: `${w.by.person}:${request}`, title: "Hotel", text: "Find a hotel" };
-	const rest = { person: w.by.person, name: "P", at: Date.now(), session: null, done: false };
+	const rest = { person: w.by.person, name: "P", at: Date.now(), session: null, ...NEW };
 	await w.asServer(async (ctx) => (await ctx.get(ThreadStore, {})).add({ ...row, ...rest }, ctx));
 	assert.equal((await b.resume(request)).session, made);
 	assert.equal((await b.names(project)).filter((name) => name === "Hotel").length, 2);
@@ -129,7 +129,7 @@ it("takes the chat that was made and not stored, and leaves the person's own of 
 it("goes on by itself with a start of the bot's own", async () => {
 	const { id, session, project } = await b.bot("Alone", ["Hello."]);
 	const row = { bot: id, chat: session, request: `${session}:1`, title: "Its own", text: "Do it", person: null };
-	const rest = { name: "", at: Date.now(), session: null, done: false };
+	const rest = { name: "", at: Date.now(), session: null, ...NEW };
 	await w.asServer(async (ctx) => (await ctx.get(ThreadStore, {})).add({ ...row, ...rest }, ctx));
 	await w.restart();
 	await w.say(session, "Hi");

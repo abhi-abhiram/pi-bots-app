@@ -20,7 +20,7 @@ export async function codingPage(plugins: readonly string[]) {
 		await sleep(500);
 		if (process.env.SHOTS) await browser.screenshot(`${process.env.SHOTS}/${name}.png`);
 	};
-	const until = async (what: string, expression: string, ms = 40_000) => {
+	const until = async (what: string, expression: string, ms = 25_000) => {
 		try {
 			await Promise.race([
 				browser.wait(expression),

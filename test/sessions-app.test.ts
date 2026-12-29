@@ -86,7 +86,17 @@ it("makes a bot in a project, and shows its threads from the moment they start",
 			const { threads, add } = await ctx.get(ThreadStore, {});
 			const { bot, chat, person, name } = threads.value.find((row) => row.person !== null)!;
 			const request = `${person}:cut`;
-			const left = { title: "Cut off", text: "Go on", session: null, done: false, at: Date.now() };
+			const left = {
+				title: "Cut off",
+				text: "Go on",
+				session: null,
+				done: false,
+				given: [],
+				missing: [],
+				held: false,
+				changes: 0,
+				at: Date.now(),
+			};
 			await add({ bot, chat, person, name, request, ...left }, ctx);
 		});
 		await until("it starting", `(${group}?.innerText ?? "").includes("Cut off")`);

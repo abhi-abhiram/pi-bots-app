@@ -19,6 +19,9 @@ A [Pi Roam](https://pi.dev) plugin for bots of your own. A bot is one chat that 
   messages word for word, with their files and images, what other agents and threads reported included, and the bot's
   note, and waits for you. At most 40,000 characters go along, an image counting for 6,000; the oldest beyond that stay
   in the chat. You still see them all in the chat; the bot no longer has them there. Undo gives them back.
+- **Work for a project**: a thread, or the main chat, can hand work to a session of its own, new in a project or one that
+  is there. A card there opens the session, and its answer comes back to the conversation that asked. The main chat hears
+  only that a thread got a result.
 - The bot can start threads too. Those show in the chat as Pi Roam's own subagents do, and their report gets an answer.
 - **Memory**: what the bot always knows, its notes and its latest saves. Edit or forget a note, or undo a save.
 
@@ -33,6 +36,12 @@ summary. A question moved with its answer
 takes the tool calls and results between them out of the chat too; the thread gets none of these, only the bot's note on
 them. A question whose answer stays leaves a line in its place. Undo puts each message back in its place; those a summary has replaced since come back as text. A summary from
 before the move may still mention the topic. The next request after a move or its undo reads the chat uncached from there.
+
+Handing work on (`handoff.ts`) gives a bot nothing its main agent lacks: its role in the project decides whether it may
+make a session, and Pi Roam's Agent to agent, with its switches, networks and inboxes, whether it may write to one and
+read the answer. A durable task asks for the answer, at most every 30 seconds, also after a restart. Work that another
+session's agent asked for is not handed on, and without a message of yours a bot hands on work at most eight times. One
+session does one piece of work for a bot at a time.
 
 Chats from before have marks where they were cut into topics ("New thread"). They and all messages stay as they were.
 

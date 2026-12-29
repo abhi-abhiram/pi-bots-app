@@ -24,6 +24,13 @@ const OLD_CHAT = fileURLToPath(new URL("old-chat", import.meta.url));
 
 const SPAWN = `return await tools.pi__subagents__tools__spawn({ name: "Compare trains", task: "Compare them" })`;
 
+// As a bot would: it reads the chat for the ids of what is about the topic.
+const MOVE = `const { entries } = await tools.pi__context__tools__read({ mode: "range", from: 1, limit: 50 });
+const at = entries.findIndex(({ text }) => text === "And the trains?");
+return await tools.abhi__bots__threads__move({
+	title: "Trains", messages: entries.slice(at, at + 2).map(({ entry }) => entry), note: "Nothing booked yet.",
+})`;
+
 const started = Date.now();
 const step = (what: string) => console.log(`${((Date.now() - started) / 1000).toFixed(0)}s ${what}`);
 
@@ -84,6 +91,9 @@ it("makes a bot, runs threads beside its chat, and changes what it remembers", a
 			"Second.",
 			callAnswer("codemode", { code: SPAWN }),
 			"Third.",
+			"Third.",
+			callAnswer("codemode", { code: MOVE }),
+			"Moved.",
 		];
 		await testModelProvider(page.server, { workspace: pi, by, script }, context);
 		await page.open("/?app=pi.coding.app");
@@ -237,6 +247,24 @@ it("makes a bot, runs threads beside its chat, and changes what it remembers", a
 		await until("the sixth", `${panel("Job 1")} !== undefined`);
 		await writeFile(join(repository, "thread"), "");
 
+		// A topic moved to a thread by the bot: the chat keeps showing it and says so, the thread starts with it, and Undo.
+		await until("the chat at rest", `${unlisted("Job 1")} || ${rail("Job 1", "New")}`);
+		await say("Move the trains to a thread");
+		await until("its card", `${named("Undo moving “Trains”")} !== undefined`);
+		await shows("2 messages moved to this thread");
+		await shows("And the trains?");
+		await shot("moved");
+		await browser.evaluate(
+			`[...document.querySelectorAll("button")].find((e) => e.ariaLabel?.startsWith("Open thread “Trains”")).click()`,
+		);
+		await shows("2 messages moved here from the chat");
+		await shows("Nothing booked yet.");
+		await shot("moved-thread");
+		await press("Undo moving “Trains”");
+		await shows("“Trains” is back in this chat");
+		await shows("Undone: the bot has these messages in this chat again.");
+		await shot("moved-back");
+
 		// Marks and messages from before.
 		const [bot] = await page.server.host.root(async (ctx) => (await ctx.get(Bots, {})).bots.value, context, {
 			principal: by,
@@ -245,7 +273,7 @@ it("makes a bot, runs threads beside its chat, and changes what it remembers", a
 		await shows("New thread");
 		await shows("Back to “Plan two days in Lisbon”");
 		await shows("New thread undone");
-		await shows("Job 6");
+		await shows("Move the trains to a thread");
 		assert.equal(
 			await browser.evaluate(`${named("New thread")} === undefined && ${named("Past threads")} === undefined`),
 			true,
@@ -285,7 +313,7 @@ it("makes a bot, runs threads beside its chat, and changes what it remembers", a
 		await until("the phone's chat", `${named("Start thread")} !== undefined`);
 		assert.equal(await browser.evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
 		await shot("chat-phone");
-		await press("Open thread “Job 6”: New result");
+		await press("Open thread “Trains”: Waits for you");
 		await until(
 			"the thread alone",
 			`document.querySelectorAll("[contenteditable=true]").length === 1 && ${named("Start thread")} === undefined`,

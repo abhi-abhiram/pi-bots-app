@@ -10,9 +10,24 @@ import { messages } from "./messages.ts";
 import { NEW_BOT_SECTION, NewBot } from "./new-bot.tsx";
 import { MemoryPane, ThreadsPane } from "./panes.ts";
 import { botsPlugin } from "./plugin.ts";
-import { FromChatNote, ResultMark, StartThreadButton, TakenBackMark, ThreadCard, TopicMark } from "./thread-parts.tsx";
+import {
+	BackMark,
+	FromChatNote,
+	MovedCard,
+	ResultMark,
+	StartThreadButton,
+	TakenBackMark,
+	ThreadCard,
+	TopicMark,
+} from "./thread-parts.tsx";
 import { THREADS_SECTION } from "./thread-rail.tsx";
-import { FromChatEntry, ThreadEntry, ThreadResultEntry } from "./threads-contract.ts";
+import {
+	FromChatEntry,
+	ThreadBackEntry,
+	ThreadEntry,
+	ThreadMovedEntry,
+	ThreadResultEntry,
+} from "./threads-contract.ts";
 import { ThreadsButton, ThreadsPanel } from "./threads-panel.tsx";
 
 export default defineFacet((_host, self) => {
@@ -23,6 +38,8 @@ export default defineFacet((_host, self) => {
 	composerPart(self, { slot: "footer", part: botsPlugin.id("memory"), component: MemoryButton });
 	entryRenderer(self, ThreadEntry, ThreadCard);
 	entryRenderer(self, ThreadResultEntry, ResultMark);
+	entryRenderer(self, ThreadMovedEntry, MovedCard);
+	entryRenderer(self, ThreadBackEntry, BackMark);
 	entryRenderer(self, FromChatEntry, FromChatNote);
 	entryRenderer(self, TopicEntry, TopicMark);
 	entryRenderer(self, TakenBackEntry, TakenBackMark);

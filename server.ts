@@ -1,8 +1,12 @@
 // The bots on the server, for the Pi's owners: which there are, making one, their threads and their memory.
+import type { EntryId } from "@earendil-works/pi-durable";
 import {
+	allow,
 	arr,
 	type Context,
+	constant,
 	defineFacet,
+	deny,
 	forbidden,
 	int,
 	invalid,
@@ -31,7 +35,7 @@ import { BOT_ID, Bots } from "./contract.ts";
 import { forgetNote, makeFolder, readMemory, undoSave, writeNote } from "./folder.ts";
 import { messages } from "./messages.ts";
 import { botsPlugin } from "./plugin.ts";
-import { oneLine, ThreadStarter } from "./threads-contract.ts";
+import { BotChat, oneLine, ThreadStarter } from "./threads-contract.ts";
 
 /** As stored: a change here needs a new version of the document, so it stays apart from the contract's. */
 const StoredBots = arr(obj({ id: str(), session: str<SessionId>() }));
@@ -57,7 +61,7 @@ const StoredSeen = botsPlugin.document("threads-seen", {
 });
 
 /** Each bot's session. Server only; it checks no caller. */
-const BotStore = botsPlugin.local("bot-store", {
+export const BotStore = botsPlugin.local("bot-store", {
 	version: 1,
 	params: {},
 	members: {
@@ -102,6 +106,18 @@ export default defineFacet((host) => {
 			},
 		};
 	});
+	host.serve(
+		BotChat,
+		({ session }, _principal, _admitted, self) => ({
+			bot: self.derive([self.get(BotStore, {}).bots], ([bots]) => bots.some((bot) => bot.session === session)),
+		}),
+		{
+			admit: ({ session }, principal) =>
+				constant(
+					principal.kind === "worker" && principal.session === session ? allow({}) : deny("bots: its worker only"),
+				),
+		},
+	);
 	host.serve(
 		Bots,
 		(_params, principal, _admitted, self) => {
@@ -184,6 +200,25 @@ export default defineFacet((host) => {
 						ctx,
 					);
 					return oneLine(answers.at(-1)?.text ?? "", 200);
+				},
+				undoMove: async ({ session, conversation, entry }, ctx) => {
+					await asker(session, ["send", "configure"], ctx);
+					await runtime.value.host.root(
+						async (root) =>
+							(await root.get(ThreadStarter, { session })).undoMove(
+								{ conversation, entry: entry as EntryId },
+								root,
+							),
+						ctx,
+					);
+					return null;
+				},
+				moveUndone: async ({ session, conversation }, ctx) => {
+					await asker(session, ["read"], ctx);
+					return runtime.value.host.root(
+						async (root) => (await root.get(ThreadStarter, { session })).undone({ conversation }, root),
+						ctx,
+					);
 				},
 				see: async (row, ctx) => {
 					const { person } = await asker(row.session, ["read"], ctx);

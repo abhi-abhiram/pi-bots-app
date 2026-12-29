@@ -20,9 +20,22 @@ import {
 	testHarness,
 	testServer,
 } from "@earendil-works/pi-roam/v1/testing";
-import { type EntryRecord, fauxAssistantMessage, ROOT_CONVERSATION_ID } from "@earendil-works/pi-roam/v1/worker";
+import {
+	type EntryRecord,
+	fauxAssistantMessage,
+	fauxToolCall,
+	ROOT_CONVERSATION_ID,
+} from "@earendil-works/pi-roam/v1/worker";
 import { Bots } from "../contract.ts";
-import { ThreadEntry, ThreadResultEntry, ThreadStarter } from "../threads-contract.ts";
+import { BotStore } from "../server.ts";
+import { MOVE_NAMESPACE } from "../thread-move.ts";
+import {
+	ThreadBackEntry,
+	ThreadEntry,
+	ThreadMovedEntry,
+	ThreadResultEntry,
+	ThreadStarter,
+} from "../threads-contract.ts";
 import { Anchor, delivery } from "../threads-worker.ts";
 import { pluginCopy } from "./plugin-copy.ts";
 
@@ -275,10 +288,67 @@ it("tells the main chat that a thread was stopped", async () => {
 /** What the model was asked with, without its instructions. */
 const read = (request: { readonly messages: readonly { readonly role: string }[] }) =>
 	JSON.stringify(request.messages.filter(({ role }) => role !== "system"));
+/** The main chat's context as its next request would have it. */
+const contextNow = async () => {
+	const { durable } = await h.harness(context);
+	return read(await (await durable.conversation(ROOT_CONVERSATION_ID, context))!.context(context));
+};
 const say = async (text: string, answer: string) => {
 	h.respond([fauxAssistantMessage(answer)]);
 	await h.ask(text, context);
 };
+const idOf = async (text: string) => {
+	const found = (await entries()).find(
+		({ kind, model }) => /^pi\.(harness\.input|assistant)$/.test(kind) && JSON.stringify(model).includes(text),
+	);
+	assert.ok(found, text);
+	return found.id;
+};
+/** Has the bot call its tool with `args`, then answer; what the tool answered. */
+const move = async (args: Record<string, unknown>, text = "Move it to a thread") => {
+	const code = `return await tools.${MOVE_NAMESPACE.name}__move(${JSON.stringify(args)})`;
+	h.respond([
+		fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" }),
+		fauxAssistantMessage("Moved."),
+	]);
+	await h.ask(text, context);
+	return h.results().at(-1)!.text;
+};
+const asBot = () =>
+	server.host.root(async (ctx) => (await ctx.get(BotStore, {})).set({ id: "b", session: h.session }, ctx), context);
+/** The entry that took a topic out, once it landed. */
+const movedOut = async () => {
+	await eventually("it moved out", async () => (await entries()).some((entry) => ThreadMovedEntry.is(entry)));
+	return (await entries()).filter((entry) => ThreadMovedEntry.is(entry)).at(-1)!;
+};
+const undo = (entry: Awaited<ReturnType<typeof movedOut>>) =>
+	h.host.root(
+		async (ctx) =>
+			(await ctx.get(ThreadStarter, { session: h.session })).undoMove(
+				{ conversation: entry.data.conversation, entry: entry.id },
+				ctx,
+			),
+		context,
+		{ principal: { kind: "server" } },
+	);
+const cameBack = () =>
+	eventually("it came back", async () => (await entries()).some((entry) => ThreadBackEntry.is(entry)));
+const compact = async (summary: string) => {
+	const { durable } = await h.harness(context);
+	const chat = (await durable.conversation(ROOT_CONVERSATION_ID, context))!;
+	await chat.configure({ compaction: { keepRecentTokens: 1 } }, context);
+	let asked = "";
+	h.respond([
+		(request) => {
+			asked = read(request);
+			return fauxAssistantMessage(summary);
+		},
+	]);
+	await chat.compact(undefined, context);
+	await eventually("the summary", async () => (await contextNow()).includes(summary));
+	return asked;
+};
+
 it("gives a thread the last messages of the chat as background, apart from its task and title", async () => {
 	for (let n = 1; n <= 4; n++) await say(`Question ${n}`, `Answer ${n} ${"y".repeat(n === 4 ? 5_000 : 1)}`);
 	let asked = "";
@@ -299,6 +369,175 @@ it("gives a thread the last messages of the chat as background, apart from its t
 	assert.ok(asked.length < 11_000);
 	const card = (await entries()).find((entry) => ThreadEntry.is(entry));
 	assert.doesNotMatch(JSON.stringify(card), /Question/);
+});
+
+it("moves a topic with its tool calls to a thread that waits, and brings it back as it was", async () => {
+	await asBot();
+	h.respond([
+		fauxAssistantMessage([fauxToolCall("codemode", { code: "return 'Fares: 40'" })], { stopReason: "toolUse" }),
+		fauxAssistantMessage("By train to Lisbon."),
+	]);
+	await h.ask("How do I get to Lisbon?", context);
+	await say("And which tea?", "Green tea.");
+	await say("Tea in Lisbon?", "There is a tea house in Lisbon.");
+	const before = await contextNow();
+	const answer = await move({
+		title: "Lisbon",
+		messages: [await idOf("How do I get"), await idOf("By train")],
+		shared: [await idOf("Tea in Lisbon?")],
+		note: "By train. Dates open.",
+	});
+	assert.match(answer, /"moved":2,"copied":3,"leftOut":0/);
+	const out = await movedOut();
+	const now = await contextNow();
+	assert.doesNotMatch(now, /How do I get|By train to|Fares: 40/);
+	assert.match(now, /which tea[\s\S]*Tea in Lisbon\?[\s\S]*A topic moved from this chat to the thread “Lisbon”/);
+	assert.match(JSON.stringify(await entries()), /How do I get to Lisbon\?[\s\S]*Fares: 40/);
+	const thread = await entries(out.data.conversation);
+	assert.match(
+		JSON.stringify(thread),
+		/How do I get to Lisbon\?[\s\S]*By train to Lisbon\.[\s\S]*Tea in Lisbon\?[\s\S]*Dates open/,
+	);
+	assert.equal(
+		thread.some(({ kind }) => kind === "pi.assistant"),
+		false,
+		"it waits for the person",
+	);
+
+	// What is said in either place meanwhile stays; asked twice, it comes back once.
+	await h.restart(context);
+	assert.doesNotMatch(await contextNow(), /How do I get/);
+	await say("Something since", "Noted.");
+	await Promise.all([undo(out), undo(out)]);
+	await cameBack();
+	const back = await contextNow();
+	assert.match(
+		back,
+		/How do I get to Lisbon\?[\s\S]*Fares: 40[\s\S]*By train to Lisbon\.[\s\S]*which tea[\s\S]*Something since/,
+	);
+	assert.doesNotMatch(back, /A topic moved/);
+	assert.ok(back.startsWith(before.slice(0, -1)), "all of it is where it was");
+	assert.equal((await entries()).filter((entry) => ThreadBackEntry.is(entry)).length, 1);
+	assert.match(await move({ title: "Lisbon", messages: [await idOf("By train")], note: "Again." }), /Lisbon \(2\)/);
+});
+
+it("does what the person asked in the thread, and takes in its report", async () => {
+	await asBot();
+	await say("Plan the garden", "Beans first.");
+	const messages = [await idOf("Plan the garden"), await idOf("Beans first")];
+	const code = `return await tools.${MOVE_NAMESPACE.name}__move(${JSON.stringify({ title: "Garden", messages, note: "Beans.", task: "Draw it" })})`;
+	const reported = gate();
+	h.respond([
+		fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" }),
+		// The thread and the chat ask in either order; the chat is held until the thread's report has come.
+		...[0, 1].map(() => async (request: { readonly messages: readonly { readonly role: string }[] }) => {
+			if (read(request).includes("Your note on it")) return fauxAssistantMessage("Drawn.");
+			await reported.promise;
+			return fauxAssistantMessage("Moved.");
+		}),
+	]);
+	const run = h.ask("Move the garden to a thread and draw it", context);
+	const { durable } = await h.harness(context);
+	await eventually("the thread's answer", async () => {
+		const inbox = await durable.commit(async (tx) => JSON.stringify(await tx.scanConversations({}, 20)), context);
+		const ids = (JSON.parse(inbox) as { items: { id: typeof ROOT_CONVERSATION_ID }[] }).items.map(({ id }) => id);
+		for (const id of ids)
+			if (id !== ROOT_CONVERSATION_ID && JSON.stringify(await entries(conversationKey(id))).includes("Drawn."))
+				return true;
+		return false;
+	});
+	assert.match(await contextNow(), /Plan the garden/, "nothing leaves while the chat answers");
+	reported.resolve();
+	await run;
+	await movedOut();
+	await eventually("the report", async () => (await told()).length === 1);
+	const now = await contextNow();
+	assert.doesNotMatch(now, /Plan the garden|Beans first/);
+	assert.match(now, /Drawn\./);
+});
+
+it("keeps a moved topic out of a later summary, and brings it back after one", async () => {
+	await asBot();
+	await say("Lisbon by night", "Go to Alfama.");
+	await say("Something else", "Sure.");
+	await move({ title: "Lisbon", messages: [await idOf("Lisbon by night"), await idOf("Alfama")], note: "Alfama." });
+	const out = await movedOut();
+	assert.doesNotMatch(await compact("SUMMARY"), /by night|Go to Alfama/);
+	await undo(out);
+	await cameBack();
+	assert.match(
+		await contextNow(),
+		/SUMMARY[\s\S]*back in this chat[\s\S]*Person: Lisbon by night[\s\S]*You: Go to Alfama\./,
+	);
+});
+
+it("waits for a summary being written before it takes a topic out", async () => {
+	await asBot();
+	await say("Lisbon by night", "Go to Alfama.");
+	await say("Something else", "Sure.");
+	const messages = [await idOf("Something else"), await idOf("Sure.")];
+	const { durable } = await h.harness(context);
+	const chat = (await durable.conversation(ROOT_CONVERSATION_ID, context))!;
+	await chat.configure({ compaction: { keepRecentTokens: 1 } }, context);
+	const writing = gate();
+	const written = gate();
+	h.respond([
+		async () => {
+			writing.resolve();
+			await written.promise;
+			return fauxAssistantMessage("SUMMARY");
+		},
+	]);
+	await chat.compact(undefined, context);
+	await writing.promise;
+	await move({ title: "Else", messages, note: "Nothing." });
+	await new Promise((settled) => setTimeout(settled, 1_200));
+	assert.equal(
+		(await entries()).some((entry) => ThreadMovedEntry.is(entry)),
+		false,
+	);
+	written.resolve();
+	const out = await movedOut();
+	const summary = (await entries()).find(({ kind }) => kind === "pi.compaction")!;
+	assert.ok(summary.id < out.id);
+});
+
+it("lands a move cut off by a restart", async () => {
+	await asBot();
+	await say("Lisbon by night", "Go to Alfama.");
+	await move({ title: "Lisbon", messages: [await idOf("Lisbon by night"), await idOf("Alfama")], note: "Alfama." });
+	await h.restart(context);
+	await movedOut();
+	assert.doesNotMatch(await contextNow(), /by night/);
+	assert.equal((await entries()).filter((entry) => ThreadMovedEntry.is(entry)).length, 1);
+});
+
+it("leaves the oldest messages in the chat where a topic is too long for a thread", async () => {
+	await asBot();
+	await say(`Old ${"a".repeat(25_000)}`, "Ok, old.");
+	await say(`New ${"b".repeat(25_000)}`, "Ok, new.");
+	const messages = await Promise.all(["Old aaa", "Ok, old", "New bbb", "Ok, new"].map(idOf));
+	assert.match(await move({ title: "Long", messages, note: "x" }), /"moved":3,"copied":3,"leftOut":1/);
+	const out = await movedOut();
+	assert.match(JSON.stringify(await entries(out.data.conversation)), /1 older messages did not fit and stayed there/);
+	const now = await contextNow();
+	assert.match(now, /Old aaa/);
+	assert.doesNotMatch(now, /New bbb|Ok, old/);
+});
+
+it("refuses to move what is no message or is moved already", async () => {
+	await asBot();
+	await say("Lisbon by night", "Go to Alfama.");
+	const lisbon = await idOf("Lisbon by night");
+	assert.match(await move({ title: "X", messages: [lisbon, 9_999], note: "x" }), /no message[\s\S]*9999/);
+	await move({ title: "Lisbon", messages: [lisbon], note: "x" });
+	await movedOut();
+	assert.match(await move({ title: "Again", messages: [lisbon], note: "x" }), /already moved/);
+	assert.equal((await entries()).filter((entry) => ThreadMovedEntry.is(entry)).length, 1);
+});
+
+it("gives the tool in a bot's chat alone", async () => {
+	assert.match(await move({ title: "X", messages: [1], note: "x" }), /move does not exist/);
 });
 
 it("starts none where subagents are switched off", async () => {

@@ -37,14 +37,29 @@ export const messages = botsPlugin.messages({
 		newResult: "New result",
 		isNew: "New",
 		done: "Done",
+		waiting: "Waits for you",
 		failed: "Failed",
 		stopped: "Stopped",
 		putAway: "Archived",
 		workingWhy: "Works on its own. You can keep chatting here.",
 		background: (count: number) =>
 			count === 1 ? "Knows the chat's last message" : `Knows the chat's last ${count} messages`,
+		movedHere: (count: number) =>
+			count === 1 ? "1 message moved here from the chat" : `${count} messages moved here from the chat`,
+		leftOut: (count: number) =>
+			count === 1
+				? "1 older message was too much and stayed in the chat."
+				: `${count} older messages were too much and stayed in the chat.`,
 		you: "You",
 		theBot: "The bot",
+		itsNote: "The bot's note",
+		movedOut: (count: number) =>
+			count === 1
+				? "1 message moved to this thread. The bot goes on with it there."
+				: `${count} messages moved to this thread. The bot goes on with them there.`,
+		undoMove: (title: string) => `Undo moving “${title}”`,
+		moveUndone: "Undone: the bot has these messages in this chat again.",
+		movedBack: (title: string) => `“${title}” is back in this chat`,
 		memory: "Memory",
 		always: "Always known",
 		alwaysWhy: "The bot knows this in every thread.",

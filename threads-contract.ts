@@ -1,5 +1,6 @@
 // A bot's threads: subagents of its session, which work beside its main chat.
 
+import type { EntryId } from "@earendil-works/pi-durable";
 import {
 	arr,
 	bool,
@@ -7,6 +8,7 @@ import {
 	method,
 	obj,
 	PersonId,
+	Server,
 	Session,
 	SessionId,
 	type Static,
@@ -31,6 +33,10 @@ export const ThreadStarter = botsPlugin.remote("thread-starter", {
 			obj({ text: ThreadText, request: RequestKey, person: PersonId, name: str() }),
 			obj({ conversation: ConversationKey, title: str() }),
 		),
+		/** Brings back what moved to a thread; `entry` is the one that took it out. Nothing when it is back already. */
+		undoMove: method(obj({ conversation: ConversationKey, entry: int<EntryId>({ min: 1 }) })),
+		/** Whether what moved to a thread came back, or is about to. */
+		undone: method(obj({ conversation: ConversationKey }), bool()),
 	},
 });
 
@@ -55,6 +61,11 @@ type ThreadData = { conversation: ConversationKey; title: string };
 export const ThreadEntry = botsPlugin.entry<ThreadData>("thread");
 /** In the main chat, what a thread answered: the bot reads it there, the person on the thread's card. */
 export const ThreadResultEntry = botsPlugin.entry<ThreadData>("thread-result");
+/** In the main chat, where `count` messages left its context for a thread. */
+export const ThreadMovedEntry = botsPlugin.entry<ThreadData & { count: number }>("thread-moved");
+/** In the main chat, where those messages came back to its context. */
+export const ThreadBackEntry = botsPlugin.entry<ThreadData>("thread-back");
+
 /** What a thread starts with from the main chat: messages as background, or a topic's own (`moved`) with a note on it. */
 export type FromChat = {
 	moved: boolean;
@@ -63,6 +74,15 @@ export type FromChat = {
 	note: string;
 };
 export const FromChatEntry = botsPlugin.entry<FromChat>("from-chat");
+
+/** Whether session `session` is a bot's chat; for its own worker. */
+export const BotChat = botsPlugin.remote("bot-chat", {
+	version: 1,
+	params: { session: SessionId },
+	hostAddress: () => Server(),
+	admission: obj({}),
+	state: { bot: bool() },
+});
 
 /** The start of `text`, at most `max` long and never cut inside a character: half an emoji is changed on its way. */
 export const startOf = (text: string, max: number): string => {

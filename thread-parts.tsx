@@ -129,7 +129,14 @@ const STATES = {
 	stopped: "stopped",
 } as const satisfies Record<Thread["state"], string>;
 
-export function ThreadCard({ entry, session }: EntryRendererProps<{ conversation: ConversationKey; title: string }>) {
+type CardProps = EntryRendererProps<{ conversation: ConversationKey; title: string }>;
+
+export function ThreadCard(props: CardProps) {
+	return <CardOf {...props} waits={false} />;
+}
+
+/** `waits`: with no answer yet and nothing under way, it waits for the person. */
+function CardOf({ entry, session, waits }: CardProps & { readonly waits: boolean }) {
 	const { t } = useMessages(messages);
 	const { conversation, title } = entry.data;
 	const open = useOpenConversation();
@@ -138,7 +145,10 @@ export function ThreadCard({ entry, session }: EntryRendererProps<{ conversation
 	const thread = threads?.find((each) => each.conversation === conversation);
 	const result = useResult(bot?.held, session, conversation, thread);
 	// Not among the threads though they are known: archived.
-	const state = threads === undefined ? "" : t(thread === undefined ? "putAway" : STATES[thread.state]);
+	const idle = thread?.state === "done" || thread?.state === "new";
+	const waiting = waits && idle && result === "";
+	const state =
+		threads === undefined ? "" : t(thread === undefined ? "putAway" : waiting ? "waiting" : STATES[thread.state]);
 	return (
 		<Card
 			className={styles.card}
@@ -190,19 +200,80 @@ function useResult(
 	return result;
 }
 
-/** At the top of a thread: what it knows from the chat, folded. */
+type Moved = { conversation: ConversationKey; title: string; count: number };
+
+/** Where a topic left the chat: its thread's card, and Undo. */
+export function MovedCard(props: EntryRendererProps<Moved>) {
+	const { t } = useMessages(messages);
+	const { entry, committed, session } = props;
+	const { conversation, title, count } = entry.data;
+	const held = useBotOf(session)?.held;
+	const action = useAction(held);
+	const { overlap } = action;
+	const [undone, setUndone] = useState<boolean>();
+	useEffect(() => {
+		if (held === undefined) return;
+		let current = true;
+		void overlap(async (ctx) => {
+			const is = await held.plain.moveUndone({ session, conversation }, ctx);
+			if (current) setUndone((before) => before === true || is);
+		});
+		return () => {
+			current = false;
+		};
+	}, [held, overlap, session, conversation]);
+	const undo = async () => {
+		if (held === undefined || committed === undefined) return;
+		const result = await action.run((ctx) =>
+			held.plain.undoMove({ session, conversation, entry: committed.id }, ctx),
+		);
+		if (result.kind === "done") setUndone(true);
+	};
+	return (
+		<div className={styles.moved}>
+			<CardOf {...props} waits />
+			<div className={styles.cardHead}>
+				<Text className={styles.quiet}>{undone ? t("moveUndone") : t("movedOut", count)}</Text>
+				{undone === false && committed !== undefined && (
+					<Button hierarchy="tertiary" aria-label={t("undoMove", title)} pending={action.pending} onClick={undo}>
+						{t("undo")}
+					</Button>
+				)}
+			</div>
+			<ErrorLine text={action.error} />
+		</div>
+	);
+}
+
+export function BackMark({ entry }: EntryRendererProps<{ conversation: ConversationKey; title: string }>) {
+	const { t } = useMessages(messages);
+	return (
+		<Marker.Root>
+			<Marker.Label>{t("movedBack", entry.data.title)}</Marker.Label>
+		</Marker.Root>
+	);
+}
+
+/** At the top of a thread: what it knows from the chat, folded where that is background only. */
 export function FromChatNote({ entry }: EntryRendererProps<FromChat>) {
 	const { t } = useMessages(messages);
-	const { messages: said } = entry.data;
+	const { moved, messages: said, leftOut, note } = entry.data;
 	return (
-		<details className={styles.fromChat}>
-			<summary>{t("background", said.length)}</summary>
+		<details className={styles.fromChat} open={moved}>
+			<summary>{t(moved ? "movedHere" : "background", said.length)}</summary>
+			{leftOut > 0 && <Text className={styles.quiet}>{t("leftOut", leftOut)}</Text>}
 			{said.map(({ who, at, text }) => (
 				<div key={`${at} ${who} ${text.length}`}>
 					<Text className={styles.quiet}>{who === "person" ? t("you") : t("theBot")}</Text>
 					<p className={styles.text}>{text}</p>
 				</div>
 			))}
+			{note !== "" && (
+				<div>
+					<Text className={styles.quiet}>{t("itsNote")}</Text>
+					<p className={styles.text}>{note}</p>
+				</div>
+			)}
 		</details>
 	);
 }

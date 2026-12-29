@@ -90,6 +90,11 @@
 	font-weight: 600;
 }
 
+.moved {
+	display: grid;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
 .fromChat {
 	display: grid;
 	padding: var(--semantic-dimension-space-padding-medium);

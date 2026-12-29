@@ -73,6 +73,9 @@ export const Bots = botsPlugin.remote("bots", {
 		/** A thread's newest answer in a line; empty while it has none. */
 		threadResult: method(obj({ session: SessionId, conversation: ConversationKey }), str()),
 		see: method(Seen),
+		/** Brings back to the main chat's context what moved to a thread, by the entry `entry` there. */
+		undoMove: method(obj({ session: SessionId, conversation: ConversationKey, entry: int({ min: 1 }) })),
+		moveUndone: method(obj({ session: SessionId, conversation: ConversationKey }), bool()),
 		memory: method(obj({ bot: BotId }), Memory),
 		/** Replaces the text of the index or a note; refused when it is no longer `was`: the bot changed it meanwhile. */
 		write: method(obj({ bot: BotId, note: NoteName, was: str({ max: 100_000 }), text: str({ max: 100_000 }) })),

@@ -1,9 +1,12 @@
 // The bots plugin on the server: the bots and their memory for the Pi's owners, and which project each bot's chats are in.
-import { defineFacet, method, obj, str, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { arr, defineFacet, method, obj, str, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { admitOwner, serveSelections } from "@earendil-works/pi-roam/v1/server";
-import { Bots, Chats, Projects } from "./contract.ts";
+import { Bots, Chats } from "./contract.ts";
 import { forgetNote, listBots, readMemory, undoSave, writeNote } from "./folder.ts";
 import { botsPlugin } from "./plugin.ts";
+
+/** As stored: a change here needs a new version of the document, so it stays apart from the contract's. */
+const Projects = arr(obj({ bot: str(), project: str<WorkspaceId>() }));
 
 const Stored = botsPlugin.document("projects", {
 	version: 1,

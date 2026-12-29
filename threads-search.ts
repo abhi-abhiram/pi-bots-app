@@ -23,6 +23,8 @@ export function serveThreadSearch(host: FacetHost<PiRoamPrincipal>): void {
 			const runtime = self.registry(WorkerRuntime);
 			return {
 				search: async ({ query }, ctx) => {
+					// The index refuses a query without a word in it.
+					if (!/[\p{L}\p{N}]/u.test(query)) return { hits: [], titlesOnly: false };
 					const known = await until(settings, (now) => now?.known === true, ctx);
 					const threads = known?.known
 						? [...known.conversations].filter(([, { name }]) => name !== undefined)

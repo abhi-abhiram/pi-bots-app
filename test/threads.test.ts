@@ -22,7 +22,7 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import { type EntryRecord, fauxAssistantMessage, ROOT_CONVERSATION_ID } from "@earendil-works/pi-roam/v1/worker";
 import { Bots } from "../contract.ts";
-import { ThreadEntry, ThreadResultEntry, ThreadStarter } from "../threads-contract.ts";
+import { ThreadEntry, ThreadResultEntry, ThreadSearch, ThreadStarter } from "../threads-contract.ts";
 import { Anchor, delivery } from "../threads-worker.ts";
 import { pluginCopy } from "./plugin-copy.ts";
 
@@ -299,6 +299,19 @@ it("gives a thread the last messages of the chat as background, apart from its t
 	assert.ok(asked.length < 11_000);
 	const card = (await entries()).find((entry) => ThreadEntry.is(entry));
 	assert.doesNotMatch(JSON.stringify(card), /Question/);
+});
+
+it("finds nothing, rather than fail, for a search without a word", async () => {
+	h.respond([fauxAssistantMessage("Done.")]);
+	await start("Work");
+	for (const query of ['"', ' "" ', "?", "…"]) {
+		const found = await h.host.root(
+			async (ctx) => withTicks(await ctx.get(ThreadSearch, { session: h.session }), "read")!.search({ query }, ctx),
+			context,
+			{ principal: { kind: "server" } },
+		);
+		assert.deepEqual(found, { hits: [], titlesOnly: false }, query);
+	}
 });
 
 it("starts none where subagents are switched off", async () => {

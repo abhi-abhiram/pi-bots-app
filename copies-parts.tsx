@@ -1,8 +1,8 @@
-// A bot's copies on the page: asking a bot from any chat's composer, the copy beside that chat, the list of those started
-// there, and their results.
+// A bot's copies on the page: asking a bot from any chat's composer, the copy beside that chat, and its
+// result. The list of them is in `sessions-list.tsx`.
 
 import { Markdown } from "@earendil-works/elanor-markdown/react";
-import { Button, ButtonLink, Composer, Text } from "@earendil-works/elanor-react";
+import { ButtonLink, Composer, Text } from "@earendil-works/elanor-react";
 import type { SessionId } from "@earendil-works/pi-roam/v1";
 import { uuidv7 } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
@@ -12,7 +12,6 @@ import {
 	type Command,
 	ErrorLine,
 	NotAvailable,
-	Popover,
 	type RouteShape,
 	SmartToyIcon,
 	useAction,
@@ -20,7 +19,6 @@ import {
 	useKeyMatch,
 	useLinks,
 	useMessages,
-	usePopup,
 	useTargetNames,
 } from "@earendil-works/pi-roam/v1/web";
 import { useSessionTabs } from "@earendil-works/pi-roam/v1/web/coding";
@@ -40,7 +38,7 @@ import {
 	useSessionSide,
 	WorkingMark,
 } from "@earendil-works/pi-roam/v1/web/transcript";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import styles from "./bots.module.css";
 import { useBots } from "./bots-data.ts";
 import { askedOf, type Named, type Written } from "./copies-ask.ts";
@@ -54,7 +52,7 @@ const COPIES = ["copies"] as const;
 const NO_READ = [] as const;
 
 /** The copies, live; none known while they load and for a reader who isn't an owner. */
-function useCopies(): readonly Copy[] | undefined {
+export function useCopies(): readonly Copy[] | undefined {
 	const hold = useHeld(Copies, {}, COPIES);
 	return hold.kind === "ready" ? hold.held.data.copies : undefined;
 }
@@ -219,7 +217,7 @@ const WORDS = {
 	closed: "copyClosed",
 } as const satisfies Record<CopyState, string>;
 
-function StateOf({ state }: { readonly state: CopyState }) {
+export function StateOf({ state }: { readonly state: CopyState }) {
 	const { t } = useMessages(messages);
 	const working = state === "starting" || state === "working";
 	return (
@@ -232,85 +230,6 @@ function StateOf({ state }: { readonly state: CopyState }) {
 				t(WORDS[state])
 			)}
 		</span>
-	);
-}
-
-/** The states in which nothing goes on without the person. */
-const NEEDS: readonly CopyState[] = ["asks", "failed", "stopped"];
-const WORKS: readonly CopyState[] = ["starting", "working"];
-/** The list's order: what asks for the person first. */
-const RANKS: readonly (readonly CopyState[])[] = [NEEDS, WORKS, ["waiting"], ["done"]];
-
-/** Below a chat's message box, once a session was started there: how they stand, and the list of them. */
-export function SessionsButton({ where: { session, conversation } }: ComposerButtonProps) {
-	const { t } = useMessages(messages);
-	const popup = usePopup();
-	const side = useSessionSide();
-	const copies = useCopies();
-	// One that a person archived is in the Archive.
-	const here = copies?.filter(
-		(copy) => copy.chat === session && copy.conversation === conversation && copy.state !== "closed",
-	);
-	const toView = useRef(false);
-	const list = useRef<HTMLDivElement>(null);
-	if (here === undefined || here.length === 0) return null;
-	const count = (states: readonly CopyState[]) => here.filter(({ state }) => states.includes(state)).length;
-	const [needs, works, waits] = [count(NEEDS), count(WORKS), count(["waiting"])];
-	const words = needs > 0 ? t("needYou", needs) : works > 0 ? t("atWork", works) : waits > 0 ? t("inLine", waits) : "";
-	const rows = RANKS.flatMap((states) => here.filter(({ state }) => states.includes(state)).reverse());
-	const open = (id: string) => {
-		toView.current = true;
-		popup.onOpenChange(false);
-		side?.open(CopyPane, id);
-	};
-	return (
-		<Popover.Root popup={popup}>
-			<Popover.Trigger
-				render={
-					<Button hierarchy="tertiary" data-sessions-button={needs > 0 ? "needs" : works > 0 ? "works" : "rests"}>
-						{t("sessions")}
-						{words !== "" && <span className={needs > 0 ? styles.fresh : styles.quiet}>{`· ${words}`}</span>}
-					</Button>
-				}
-			/>
-			<Popover.Portal>
-				<Popover.Positioner align="start" side="top" sideOffset={8}>
-					<Popover.Popup
-						className={styles.sessions}
-						data-sessions-list=""
-						// No row looks chosen before the person chose one.
-						initialFocus={list}
-						ref={list}
-						// A session's view takes the focus; else the button has it back.
-						finalFocus={() => {
-							const viewed = toView.current;
-							toView.current = false;
-							return !viewed;
-						}}
-					>
-						<Popover.Title className={styles.sessionsTitle}>{t("sessionsHere")}</Popover.Title>
-						<div className={styles.sessionRows}>
-							{rows.map(({ id, name, title, state }) => (
-								<button
-									key={id}
-									type="button"
-									className={styles.sessionRow}
-									aria-label={t("openCopy", name, title, t(WORDS[state]))}
-									disabled={side === undefined}
-									onClick={() => open(id)}
-								>
-									<span className={styles.sessionWords}>
-										<span className={styles.title}>{title}</span>
-										<span className={styles.quiet}>{name}</span>
-									</span>
-									<StateOf state={state} />
-								</button>
-							))}
-						</div>
-					</Popover.Popup>
-				</Popover.Positioner>
-			</Popover.Portal>
-		</Popover.Root>
 	);
 }
 
@@ -359,7 +278,11 @@ export function CopyView({ route }: SidePartProps<string>) {
 				{copy.state === "waiting" && <Text className={styles.quiet}>{t("copyWaitingWhy")}</Text>}
 			</div>
 		);
-	return <Beside key={copy.session} copy={copy} session={copy.session} />;
+	return (
+		<Beside key={copy.session} session={copy.session} title={t("copyOf", copy.name)}>
+			<StateOf state={copy.state} />
+		</Beside>
+	);
 }
 
 /** A done copy: its session is archived, so what it handed in is shown in its place. */
@@ -397,7 +320,15 @@ function Done({ copy: { id, name, title } }: { readonly copy: Copy }) {
 	);
 }
 
-function Beside({ copy, session }: { readonly copy: Copy; readonly session: SessionId }) {
+type BesideProps = {
+	readonly session: SessionId;
+	readonly title: string;
+	/** How it stands, beside its title. */
+	readonly children: ReactNode;
+};
+
+/** Session `session` beside a chat: its transcript, and its message box. */
+export function Beside({ session, title, children }: BesideProps) {
 	const { t } = useMessages(messages);
 	const [{ main, agent }, setTold] = useState<MainConversationTold>(NOT_TOLD);
 	const { onShown, error } = useMarkRead(session);
@@ -409,10 +340,10 @@ function Beside({ copy, session }: { readonly copy: Copy; readonly session: Sess
 		<SessionSideProvider value={undefined}>
 			<OpenConversationProvider value={undefined}>
 				<MainConversationOf onTold={setTold} session={session} />
-				<div className={styles.copy} data-copy-pane={copy.id}>
+				<div className={styles.copy} data-copy-pane={session}>
 					<div className={styles.copyHead}>
-						<Text className={styles.title}>{t("copyOf", copy.name)}</Text>
-						<StateOf state={copy.state} />
+						<Text className={styles.title}>{title}</Text>
+						{children}
 						<ButtonLink hierarchy="tertiary" href={href}>
 							{t("openFull")}
 						</ButtonLink>

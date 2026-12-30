@@ -23,9 +23,10 @@ A [Pi Roam](https://pi.dev) plugin for bots of your own. A bot is one chat that 
   what the bot knows. Once it is done, its result is in the chat you typed in, as a reply, and its session closes (it is archived, so
   it can be restored). With a question, or when it failed or was stopped, it stays open, and you answer it there. A bot
   named anywhere else in a message is only talked about. A copy starts from text only, and not from the start screen.
-- **Sessions**, below the message box of a chat you started copies from: how many need you, work or wait. Press it for the
-  list, and one there to open it beside the chat; a done one shows what it handed in. One you archived yourself is not
-  listed, nor is a session an agent opened.
+- **Sessions**, below a chat's message box: the copies you started there, and the sessions its agent opened or sent work
+  to. It says how many need you, work or wait. Press it for the list, and one there to open it beside the chat; a done copy
+  shows what it handed in. Archived ones are not listed, nor what an agent did before this list was there. A question an
+  agent only wrote in its answer, in a session that is no copy, looks like Done.
 - **Copies at once**, at the end of Memory: two over all bots, or the number you set. Another one waits for its turn; one
   that waits for you doesn't count.
 - **Fresh start each morning**, at the top of Memory: at 07:30 in Asia/Kolkata, or the time and zone you set, the bot
@@ -46,6 +47,10 @@ comes back with the result, and the bot saves it with its next answer. A copy st
 with `CopyStarter`. A plugin can't take a message before it is sent, so the page takes the press that sends it, found by
 marks of the composer that have no public name (`data-composer`, `data-message`, `data-composer-send`): were they gone,
 the message would go to the chat as any other. "Send as" in Send's own menu goes to the chat too.
+
+The sessions of an agent (`attached*.ts`) are noted by the chat's worker as a call of the agent's own tools succeeds, and
+kept on the server: the newest 1,000, at most 30 for a chat. The page reads each as the reader, who sees none they have no
+role in.
 
 A fresh start (`fresh-*.ts`) is one run: the plugin asks the bot to save, and once it answered with its memory committed,
 an entry with a `head` begins its context anew (`DayEntry`). It waits until nobody said anything for 30 minutes, nothing

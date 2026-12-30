@@ -20,24 +20,16 @@ import {
 } from "@earendil-works/pi-roam/v1/web/transcript";
 import { NewBotRoute, TakenBackEntry, TopicEntry } from "./contract.ts";
 import { BotMention, CopyEntry, CopyNoteEntry, CopyResultEntry } from "./copies-contract.ts";
-import {
-	AskBot,
-	BOT_MENTION,
-	CopyNoteLine,
-	CopyResult,
-	CopyTabName,
-	CopyView,
-	copyRoute,
-	SessionsButton,
-} from "./copies-parts.tsx";
+import { AskBot, BOT_MENTION, CopyNoteLine, CopyResult, CopyTabName, CopyView, copyRoute } from "./copies-parts.tsx";
 import { FacesHold, ScreenTitle } from "./face.tsx";
 import { DayEntry, SaveEntry } from "./fresh-contract.ts";
 import { DayMark, SaveMark } from "./fresh-parts.tsx";
 import { MemoryButton, MemoryView } from "./memory-parts.tsx";
 import { messages } from "./messages.ts";
 import { NEW_BOT_SECTION, NewBot } from "./new-bot.tsx";
-import { CopyPane, MemoryPane, ThreadsPane } from "./panes.ts";
+import { AttachedPane, CopyPane, MemoryPane, ThreadsPane } from "./panes.ts";
 import { botsPlugin } from "./plugin.ts";
+import { AttachedTabName, AttachedView, attachedRoute, SessionsButton } from "./sessions-list.tsx";
 import { FromChatNote, ResultMark, StartThreadButton, TakenBackMark, ThreadCard, TopicMark } from "./thread-parts.tsx";
 import { THREADS_SECTION } from "./thread-rail.tsx";
 import { FromChatEntry, ThreadEntry, ThreadResultEntry } from "./threads-contract.ts";
@@ -83,6 +75,16 @@ export default defineFacet((_host, self) => {
 			opens: "open",
 			tabs: "each",
 			tabName: CopyTabName,
+		}),
+		sidePart({
+			token: AttachedPane,
+			title: messages.message("aSession"),
+			icon: ForumIcon,
+			component: AttachedView,
+			route: attachedRoute,
+			opens: "open",
+			tabs: "each",
+			tabName: AttachedTabName,
 		}),
 		// Opened by the composer's buttons, which only a bot's chat has.
 		sidePart({

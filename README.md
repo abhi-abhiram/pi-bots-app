@@ -20,9 +20,12 @@ A [Pi Roam](https://pi.dev) plugin for bots of your own. A bot is one chat that 
 - The bot can start threads too. Those show in the chat as Pi Roam's own subagents do, and their report gets an answer.
 - **@ a bot, from any chat**: a message that begins with a bot, "@Melina find three good books on sleep", starts a copy of
   it for that task. The composer says so before you send. The copy works beside the chat, in a session of its own, with
-  what the bot knows. Once it is done, its result is in the chat you typed in and its session closes (it is archived, so
+  what the bot knows. Once it is done, its result is in the chat you typed in, as a reply, and its session closes (it is archived, so
   it can be restored). With a question, or when it failed or was stopped, it stays open, and you answer it there. A bot
   named anywhere else in a message is only talked about. A copy starts from text only, and not from the start screen.
+- **Sessions**, below the message box of a chat you started copies from: how many need you, work or wait. Press it for the
+  list, and one there to open it beside the chat; a done one shows what it handed in. One you archived yourself is not
+  listed, nor is a session an agent opened.
 - **Copies at once**, at the end of Memory: two over all bots, or the number you set. Another one waits for its turn; one
   that waits for you doesn't count.
 - **Fresh start each morning**, at the top of Memory: at 07:30 in Asia/Kolkata, or the time and zone you set, the bot

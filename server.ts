@@ -24,6 +24,7 @@ import {
 import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { BotStore, SeenRow, StoredBots } from "./bot-store.ts";
 import { BOT_ID, Bots } from "./contract.ts";
+import { serveCopies } from "./copies-server.ts";
 import { forgetNote, makeFolder, readMemory, undoSave, writeNote } from "./folder.ts";
 import { serveFreshStarts } from "./fresh-server.ts";
 import { messages } from "./messages.ts";
@@ -56,6 +57,7 @@ const StoredSeen = botsPlugin.document("threads-seen", {
 const PINNED = "pi.coding.pinned";
 
 export default defineFacet((host) => {
+	serveCopies(host);
 	serveFreshStarts(host);
 	host.serve(BotStore, (_params, self) => {
 		const stored = self.document(Stored);

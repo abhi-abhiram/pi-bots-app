@@ -37,25 +37,27 @@ export const REMEMBER_MAX = 2_000;
 export const CopyState = oneOf("waiting", "starting", "working", "asks", "failed", "stopped", "done", "closed");
 export type CopyState = Static<typeof CopyState>;
 
-/** `name` is the bot's when it was asked. */
+/** `name` is the bot's when it was asked; `conversation` of `chat` is where. */
 export const Copy = obj({
 	id: RequestKey,
 	name: str(),
 	title: str(),
 	state: CopyState,
 	session: union([SessionId, nul()]),
+	chat: SessionId,
+	conversation: ConversationKey,
 });
 export type Copy = Static<typeof Copy>;
 
 /** The copies, for the Pi's owners. */
 export const Copies = botsPlugin.remote("copies", {
-	version: 1,
+	version: 2,
 	params: {},
 	hostAddress: () => Server(),
 	admission: obj({}),
 	state: { copies: arr(Copy), atOnce: int() },
 	methods: {
-		/** Asked in `conversation` of `chat`, where the card and the result go. `id` is one start, however often asked. */
+		/** Asked in `conversation` of `chat`, where its result goes. `id` is one start, however often asked. */
 		start: method(
 			obj({
 				id: RequestKey,
@@ -65,6 +67,8 @@ export const Copies = botsPlugin.remote("copies", {
 				conversation: ConversationKey,
 			}),
 		),
+		/** What a done copy handed in; empty for one from before results were kept. */
+		result: method(obj({ id: RequestKey }), str()),
 		setAtOnce: method(obj({ atOnce: int({ min: 1, max: AT_ONCE_MAX }) })),
 	},
 });
@@ -107,7 +111,7 @@ export const CopySide = botsPlugin.remote("copy-side", {
 	},
 });
 
-/** In the chat, where a copy was asked for: its card. */
+/** In the chat, where a copy was asked for: the chat's agent reads it, the person sees the copy in the list. */
 export const CopyEntry = botsPlugin.entry<{ id: string; name: string; title: string; task: string }>("copy");
 /** In the chat, a copy's result. */
 export const CopyResultEntry = botsPlugin.entry<{ id: string; name: string; title: string; result: string }>(

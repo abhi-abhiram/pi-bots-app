@@ -60,8 +60,9 @@ it("asks a bot from another chat, beside which its copy works and closes", async
 	const composers = (count: number) => `document.querySelectorAll("[contenteditable=true]").length === ${count}`;
 	const button = `document.querySelector("[data-sessions-button]")`;
 	const says = (words: string) => `${button}?.innerText.replace(/\\s+/g, " ").trim() === ${JSON.stringify(words)}`;
+	const STATES: Record<string, string> = { "Needs you": "asks", Done: "done" };
 	const row = (task: string, state: string) =>
-		`[...document.querySelectorAll("[data-sessions-list] button")].find((e) => (e.ariaLabel ?? "").endsWith(${JSON.stringify(`“${task}”: ${state}`)}))`;
+		`[...document.querySelectorAll("[data-session-row=${STATES[state]}]")].find((e) => e.innerText.includes(${JSON.stringify(task)}))`;
 	const openList = async () => {
 		await browser.evaluate(`${button}.click()`);
 		await until("the list", `document.querySelector("[data-sessions-list]")?.checkVisibility() === true`);

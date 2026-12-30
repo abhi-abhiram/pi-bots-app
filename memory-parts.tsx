@@ -12,6 +12,7 @@ import { type ReactNode, useCallback, useEffect, useState } from "react";
 import styles from "./bots.module.css";
 import { type BotsHeld, useBotOf } from "./bots-data.ts";
 import { type Bot, INDEX, type Memory, type Note } from "./contract.ts";
+import { FreshStartSetting } from "./fresh-parts.tsx";
 import { messages } from "./messages.ts";
 import { MemoryPane } from "./panes.ts";
 
@@ -31,7 +32,14 @@ export function MemoryView({ session }: SidePartProps<undefined>) {
 	const own = useBotOf(session);
 	return (
 		<div className={styles.pane}>
-			{own === undefined ? <Text>{t("ownersOnly")}</Text> : <MemoryParts key={own.bot.id} {...own} />}
+			{own === undefined ? (
+				<Text>{t("ownersOnly")}</Text>
+			) : (
+				<>
+					<FreshStartSetting session={session} />
+					<MemoryParts key={own.bot.id} {...own} />
+				</>
+			)}
 		</div>
 	);
 }

@@ -14,7 +14,8 @@ const run = promisify(execFile);
 /** Read at each call, so a test can point it elsewhere. */
 export const botsFolder = (): string => process.env.PI_BOTS_FOLDER ?? join(homedir(), "Bots");
 
-const memoryOf = (bot: string): string => join(botsFolder(), bot, "memory");
+/** The folder bot `bot` works in. */
+export const memoryOf = (bot: string): string => join(botsFolder(), bot, "memory");
 
 /** What `read` answers, or `missing` for no such file or folder; any other failure is thrown, never shown as empty. */
 const orMissing = <T, M>(read: Promise<T>, missing: M): Promise<T | M> =>
@@ -151,4 +152,10 @@ async function memoryTool(folder: string, ...args: string[]): Promise<{ readonly
 		if (code !== 1 || stderr) throw error;
 		return { ok: false, said: (stdout ?? "").trim() };
 	}
+}
+
+/** Whether everything in memory folder `folder` is committed: a save `bin/memory` refused leaves its changes there. */
+export async function isSaved(folder: string): Promise<boolean> {
+	const { stdout } = await run("git", ["status", "--porcelain", "--", "."], { cwd: folder });
+	return stdout.trim() === "";
 }

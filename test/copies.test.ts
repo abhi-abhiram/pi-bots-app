@@ -134,3 +134,27 @@ it("starts none from a copy, for a stranger, or for a bot that isn't there", asy
 		),
 	);
 });
+
+it("hands work to a project's session that is there, but can't open one where only its bot has a role", async () => {
+	const project = await w.project("Webshop");
+	const worker = await w.session("Fix login", ["On it."], { place: project, shared: true });
+	const script = (code: string) => callAnswer("codemode", { code });
+	const hal = await w.bot("Hal", [
+		script(
+			`return await tools.pi__sessions__session__make({ workspace: "${project}", name: "Made by a copy", shared: true })`,
+		),
+		script(
+			`return await tools.pi__agent_to_agent__messages__send({ session: "${worker}", message: "Fix the login" })`,
+		),
+		finish("Handed to “Fix login” in Webshop."),
+	]);
+	await w.giveAdmin(project, hal.session);
+	const id = await w.ask("hal", hal.session, "Fix the login of the webshop");
+	await w.reaches(id, "done");
+	const copy = (await w.copies()).find((each) => each.id === id)!.session!;
+	await w.archive(copy, false);
+	assert.match(await text(copy), /no place you have a role in/);
+	assert.deepEqual(await w.names(project), ["Fix login"]);
+	await w.eventually("the work there", async () => /Fix the login[\s\S]*On it\./.test(await text(worker)));
+	assert.deepEqual(await results(hal.session), ["Handed to “Fix login” in Webshop."]);
+});

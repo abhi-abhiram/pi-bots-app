@@ -39,7 +39,9 @@ A copy (`copies-*.ts`) is done only when it called its tool `finish_task`: a run
 session open, so a question is never taken for a result. No agent waits for it: while a copy is under way, a routine on
 the server reads the facts Pi Roam keeps of its session. Each step is stored and can be done again, so a restart goes on
 where it was. Copies are told to change nothing in the memory, which all of them share: what the bot should remember
-comes back with the result, and the bot saves it with its next answer. A copy starts no copies. Server code starts one
+comes back with the result, and the bot saves it with its next answer. Work on a project it hands
+to a session in that project, and its result says which. It has no role outside its own session, whatever its bot was given:
+it can write to a session whose inbox is open to it, but can't open one where it has no role. A copy starts no copies. Server code starts one
 with `CopyStarter`. A plugin can't take a message before it is sent, so the page takes the press that sends it, found by
 marks of the composer that have no public name (`data-composer`, `data-message`, `data-composer-send`): were they gone,
 the message would go to the chat as any other. "Send as" in Send's own menu goes to the chat too.

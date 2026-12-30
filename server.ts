@@ -4,20 +4,15 @@ import {
 	type Context,
 	defineFacet,
 	forbidden,
-	int,
 	invalid,
 	MyMarks,
-	method,
 	obj,
-	PersonId,
-	SessionId,
+	type SessionId,
 	sessionOf,
-	str,
 	Workspace,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
-import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import {
 	admitOwner,
 	callerKey,
@@ -27,14 +22,12 @@ import {
 	Things,
 } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { BotStore, SeenRow, StoredBots } from "./bot-store.ts";
 import { BOT_ID, Bots } from "./contract.ts";
 import { forgetNote, makeFolder, readMemory, undoSave, writeNote } from "./folder.ts";
 import { messages } from "./messages.ts";
 import { botsPlugin } from "./plugin.ts";
 import { oneLine, ThreadStarter } from "./threads-contract.ts";
-
-/** As stored: a change here needs a new version of the document, so it stays apart from the contract's. */
-const StoredBots = arr(obj({ id: str(), session: str<SessionId>() }));
 
 const Stored = botsPlugin.document("bots", {
 	version: 1,
@@ -44,7 +37,6 @@ const Stored = botsPlugin.document("bots", {
 	initial: () => ({ bots: [] }),
 });
 
-const SeenRow = obj({ person: PersonId, session: SessionId, conversation: ConversationKey, at: int({ min: 0 }) });
 /** The most threads kept as seen, over all bots and owners: the newest. */
 const SEEN_MAX = 500;
 
@@ -54,18 +46,6 @@ const StoredSeen = botsPlugin.document("threads-seen", {
 	persist: true,
 	checkpointWhen: () => true,
 	initial: () => ({ seen: [] }),
-});
-
-/** Each bot's session. Server only; it checks no caller. */
-const BotStore = botsPlugin.local("bot-store", {
-	version: 1,
-	params: {},
-	members: {
-		bots: StoredBots,
-		seen: arr(SeenRow),
-		set: method(obj({ id: str(), session: str<SessionId>() })),
-		see: method(SeenRow),
-	},
 });
 
 /**

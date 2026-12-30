@@ -19,10 +19,12 @@ import type { FromChat } from "./threads-contract.ts";
 import { type Thread, useThreads } from "./threads-data.ts";
 
 /** What the composer holds: words, and chips of which a paste and a quote are text too. */
-type Piece = string | { readonly id: string; readonly label: string; readonly kind?: string; readonly text?: string };
+export type Piece =
+	| string
+	| { readonly id: string; readonly label: string; readonly kind?: string; readonly text?: string };
 
 /** The words in `pieces`; none where a file or a mention is among them, which a thread can't start with. */
-function wordsOf(pieces: readonly Piece[]): string | undefined {
+export function wordsOf(pieces: readonly Piece[]): string | undefined {
 	const words: string[] = [];
 	for (const piece of pieces) {
 		if (typeof piece === "string") words.push(piece);
@@ -31,6 +33,14 @@ function wordsOf(pieces: readonly Piece[]): string | undefined {
 		else words.push(piece.text);
 	}
 	return words.join("").trim();
+}
+
+/** Takes `value`, all that is written, out of the composer. */
+export function emptied(actions: ReturnType<typeof Composer.useActions>, value: readonly unknown[]): void {
+	const end = value.reduce<number>((length, piece) => length + (typeof piece === "string" ? piece.length : 1), 0);
+	actions.insert("", { at: { start: 0, end } });
+	actions.clearHistory();
+	actions.focus();
 }
 
 /** Beside Send in a bot's main chat. In a thread's composer, which shows while the thread does, it marks it seen. */
@@ -71,10 +81,7 @@ function Start({ held, session }: InBotProps) {
 		if (result.kind === "done") refused.current = undefined;
 		// Refused, or typed on meanwhile: the words stay.
 		if (result.kind !== "done" || actions.getValue() !== value) return;
-		const end = value.reduce((length, piece) => length + (typeof piece === "string" ? piece.length : 1), 0);
-		actions.insert("", { at: { start: 0, end } });
-		actions.clearHistory();
-		actions.focus();
+		emptied(actions, value);
 	};
 	return (
 		<>

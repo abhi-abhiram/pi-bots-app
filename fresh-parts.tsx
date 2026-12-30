@@ -1,5 +1,5 @@
 // The fresh start on the page: its marks in the chat, and its setting beside the bot's memory.
-import { Input, Marker, Stack, Text } from "@earendil-works/elanor-react";
+import { Marker, Stack, Text } from "@earendil-works/elanor-react";
 import type { SessionId } from "@earendil-works/pi-roam/v1";
 import {
 	ErrorLine,
@@ -11,10 +11,10 @@ import {
 	useMessages,
 } from "@earendil-works/pi-roam/v1/web";
 import type { EntryRendererProps } from "@earendil-works/pi-roam/v1/web/transcript";
-import { useState } from "react";
 import styles from "./bots.module.css";
 import { FreshStarts, type SaveData } from "./fresh-contract.ts";
 import { messages } from "./messages.ts";
+import { Saved } from "./saved.tsx";
 
 export function DayMark({ entry }: EntryRendererProps<{ day: string }>) {
 	const { t, locale } = useMessages(messages);
@@ -70,29 +70,5 @@ export function FreshStartSetting({ session }: { readonly session: SessionId }) 
 			)}
 			<ErrorLine text={action.error} />
 		</Stack>
-	);
-}
-
-type SavedProps = {
-	readonly label: string;
-	readonly value: string;
-	readonly save: (value: string) => Promise<boolean>;
-};
-
-/** A field saved when it loses the focus; what was typed stays until the server took it. */
-function Saved({ label, value, save }: SavedProps) {
-	const [draft, setDraft] = useState<string>();
-	const write = async () => {
-		const next = draft?.trim();
-		if (next === undefined) return;
-		if (next === "" || next === value || (await save(next))) setDraft((now) => (now === draft ? undefined : now));
-	};
-	return (
-		<Input
-			aria-label={label}
-			value={draft ?? value}
-			onChange={(event) => setDraft(event.currentTarget.value)}
-			onBlur={write}
-		/>
 	);
 }

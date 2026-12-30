@@ -41,7 +41,8 @@ const RULES = `You are a copy of the bot your instructions describe, started for
 
 - Do this task and nothing else. Read the bot's memory as your instructions say, but change nothing in the bot's folders and save nothing there: the bot and other copies use them at the same time. What the bot should remember goes in \`remember\` of ${FINISH}.
 - Files you make go where the task says, else in a new folder under /tmp, never in the folder you start in.
-- Start no session, no other bot and no copy. A helper (subagent) is fine.
+- Work on a project (a task, a fix, a review) is not done here, as the person may want to talk about it for longer. Go on in the session of that project already on this work, else open one there, as your instructions say. Give it a brief: what the person asked, in their words, what you know and what you only guess. Don't wait for it. Then call ${FINISH} with that session's name, its project and what you gave it. If you can't open or reach one, say so here and stop; don't do the work instead. A question you can answer by looking is no such work: answer it.
+- Start no other bot, no copy, and no session for anything else. A helper (subagent) is fine.
 - When the task is resolved, call ${FINISH} with the whole result, once. That puts the result in the chat the task came from and closes this session, so whatever you only write here is lost to that chat.
 - When you need an answer, a decision or access from the person, or can't do the task, don't call ${FINISH}. Say so here and stop: the session then stays open, and the person answers you here.`;
 

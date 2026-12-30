@@ -6,6 +6,8 @@ import { modalRouteView } from "@earendil-works/pi-roam/v1/web/kit";
 import { composerPart, entryRenderer, SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { NewBotRoute, TakenBackEntry, TopicEntry } from "./contract.ts";
 import { FacesHold, ScreenTitle } from "./face.tsx";
+import { DayEntry, SaveEntry } from "./fresh-contract.ts";
+import { DayMark, SaveMark } from "./fresh-parts.tsx";
 import { MemoryButton, MemoryView } from "./memory-parts.tsx";
 import { messages } from "./messages.ts";
 import { NEW_BOT_SECTION, NewBot } from "./new-bot.tsx";
@@ -27,6 +29,8 @@ export default defineFacet((_host, self) => {
 	entryRenderer(self, ThreadEntry, ThreadCard);
 	entryRenderer(self, ThreadResultEntry, ResultMark);
 	entryRenderer(self, FromChatEntry, FromChatNote);
+	entryRenderer(self, SaveEntry, SaveMark);
+	entryRenderer(self, DayEntry, DayMark);
 	entryRenderer(self, TopicEntry, TopicMark);
 	entryRenderer(self, TakenBackEntry, TakenBackMark);
 	// Opened by the composer's buttons, which only a bot's chat has.

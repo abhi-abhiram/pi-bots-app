@@ -6,6 +6,9 @@ A [Pi Roam](https://pi.dev) plugin for bots of your own. A bot is one chat that 
   chat what you want from it. The chat is an ordinary session, pinned, so it is one row in the sidebar.
 - **A face**: before the bot's name in the sidebar, and at the top of its chat on a phone. Its colour comes from the bot's
   name when it was made.
+- **New sessions start where the bots are**: the start screen, as Pi's coding app opens or after New, has the place of
+  the first bot's chat picked already, if you may make sessions there. Its × takes it away. New on a project or
+  another place still starts there, and so does the New session command while you are in one.
 - **Start thread**: beside Send. What you typed becomes a thread that works beside the chat, also while the bot is
   answering there. It starts with the bot's memory, your text, and the chat's last messages as background (at most six,
   each cut at 1,500 characters). It takes text only, no files or mentions; a prompt template (`/name`) is filled in as

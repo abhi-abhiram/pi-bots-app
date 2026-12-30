@@ -18,12 +18,22 @@ A [Pi Roam](https://pi.dev) plugin for bots of your own. A bot is one chat that 
 - **All threads**, from there or from Threads in the chat: every thread, the newest first, to archive or bring back, and a
   search of their titles and of what was said in them.
 - The bot can start threads too. Those show in the chat as Pi Roam's own subagents do, and their report gets an answer.
+- **Fresh start each morning**, at the top of Memory: at 07:30 in Asia/Kolkata, or the time and zone you set, the bot
+  saves what matters to its memory, notes what is still open, and starts with a clear head below a "New day" mark. Every
+  message stays in the chat, and the bot can still search them. On for each bot until you switch it off.
 - **Memory**: what the bot always knows, its notes and its latest saves. Edit or forget a note, or undo a save.
 
 A thread is a subagent of the bot's session (`pi.subagents`), so it can be stopped and archived as any subagent. Only a
 session's agents may register one: the plugin's worker does it as them, for an owner who may write to the bot and
 configure it, and only while subagents are switched on there (`threads-worker.ts`). A card written while the bot works
 shows at its next step; the sidebar shows the thread at once.
+
+A fresh start (`fresh-*.ts`) is one run: the plugin asks the bot to save, and once it answered with its memory committed,
+an entry with a `head` begins its context anew (`DayEntry`). It waits until nobody said anything for 30 minutes, nothing
+runs, no question is open and no message waits. It is skipped, at no cost, when nothing was said since the last one. When
+the save fails or the person writes meanwhile, the chat stays as it is; it is asked once more an hour later, then left
+until the next day. If the Pi was off at that time, it is done once when it is back. Cards posted since the last answer
+are passed on to the new context.
 
 Chats from before have marks where they were cut into topics ("New thread"). They and all messages stay as they were.
 

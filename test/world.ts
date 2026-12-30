@@ -7,11 +7,13 @@ import {
 	type PiRoamPrincipal,
 	type SessionId,
 	sessionOf,
+	until,
 	uuidv7,
 	Workspace,
 	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
+import { Project } from "@earendil-works/pi-roam/v1/coding";
 import type { ModelId } from "@earendil-works/pi-roam/v1/providers";
 import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { AgentConversation, ROOT_MAIN, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
@@ -35,20 +37,45 @@ export async function botsWorld() {
 	const asServer = <T>(act: (ctx: Root) => Promise<T>): Promise<T> => server.host.root(act, context);
 	const pi = await asServer(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx));
 	/** Without a script it has no model, and fails. */
-	const session = async (name: string, script: readonly string[] | null): Promise<SessionId> => {
+	const session = async (
+		name: string,
+		script: readonly string[] | null,
+		{ place = pi, shared = false }: { place?: WorkspaceId; shared?: boolean } = {},
+	): Promise<SessionId> => {
 		const args = { workspace: pi, by, script: script ?? [], name: uuidv7() };
 		const provider = await testModelProvider(server, args, context);
 		const model = script === null ? null : ({ provider, model: "faux-1" as ModelId, thinking: "off" } as const);
 		return asServer(async (ctx) => {
 			const args = {
-				workspace: pi,
+				workspace: place,
 				name,
-				input: { model, shared: false },
+				input: { model, shared },
 				by: { kind: "person", person: by.person },
 			} as const;
 			return sessionOf((await makeWorkspace(await ctx.get(Things, {}), SessionWorkspace, args, ctx)).workspace);
 		});
 	};
+	const project = (name: string): Promise<WorkspaceId> =>
+		asServer(async (ctx) => {
+			const args = {
+				workspace: pi,
+				name,
+				input: { folder: repository },
+				by: { kind: "person", person: by.person },
+			} as const;
+			return (await makeWorkspace(await ctx.get(Things, {}), Project, args as never, ctx)).workspace;
+		});
+	const giveAdmin = (workspace: WorkspaceId, session: SessionId) =>
+		as(by, async (ctx) => {
+			const share = withTicks(await ctx.get(Workspace, { workspace }), "share")!;
+			await share.setRole({ party: { kind: "agent", session }, role: "admin" }, ctx);
+		});
+	/** The names of what is in `workspace`. */
+	const names = (workspace: WorkspaceId) =>
+		as(by, async (ctx) => {
+			const { children } = await ctx.get(Workspace, { workspace });
+			return (await until(children, () => true, ctx))!.rows.map(({ name }) => name);
+		});
 	/** A bot; its chat and each of its copies answer `script`, the last one repeating. */
 	const bot = async (name: string, script: readonly string[] | null) => {
 		const id = name.toLowerCase();
@@ -110,6 +137,9 @@ export async function botsWorld() {
 		as,
 		asServer,
 		session,
+		project,
+		giveAdmin,
+		names,
 		bot,
 		ask,
 		copies,

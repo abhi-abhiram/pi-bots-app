@@ -11,6 +11,7 @@ import { messages } from "./messages.ts";
 import { NEW_BOT_SECTION, NewBot } from "./new-bot.tsx";
 import { MemoryPane, ThreadsPane } from "./panes.ts";
 import { botsPlugin } from "./plugin.ts";
+import { StartPlaceHold } from "./start-place.tsx";
 import { FromChatNote, ResultMark, StartThreadButton, TakenBackMark, ThreadCard, TopicMark } from "./thread-parts.tsx";
 import { THREADS_SECTION } from "./thread-rail.tsx";
 import { FromChatEntry, ThreadEntry, ThreadResultEntry } from "./threads-contract.ts";
@@ -19,6 +20,7 @@ import { ThreadsButton, ThreadsPanel } from "./threads-panel.tsx";
 export default defineFacet((_host, self) => {
 	self.contribute(CodingRailSections, [NEW_BOT_SECTION, THREADS_SECTION]);
 	pageHold(self, FacesHold);
+	pageHold(self, StartPlaceHold);
 	self.contribute(Components, [componentOf(CodingScreenTitle, ScreenTitle, { replaces: true })]);
 	modalRouteView(self, { id: NewBotRoute, component: NewBot });
 	composerPart(self, { slot: "controls", part: botsPlugin.id("start-thread"), component: StartThreadButton });

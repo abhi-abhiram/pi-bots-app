@@ -1,8 +1,8 @@
-// A bot's copies on the page: asking a bot from any chat's composer, the copy beside that chat, its card there and its
-// result.
+// A bot's copies on the page: asking a bot from any chat's composer, the copy beside that chat, the list of those started
+// there, and their results.
 
 import { Markdown } from "@earendil-works/elanor-markdown/react";
-import { ButtonLink, Card, Composer, Text } from "@earendil-works/elanor-react";
+import { Button, ButtonLink, Composer, Text } from "@earendil-works/elanor-react";
 import type { SessionId } from "@earendil-works/pi-roam/v1";
 import { uuidv7 } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
@@ -12,6 +12,7 @@ import {
 	type Command,
 	ErrorLine,
 	NotAvailable,
+	Popover,
 	type RouteShape,
 	SmartToyIcon,
 	useAction,
@@ -19,6 +20,7 @@ import {
 	useKeyMatch,
 	useLinks,
 	useMessages,
+	usePopup,
 	useTargetNames,
 } from "@earendil-works/pi-roam/v1/web";
 import { useSessionTabs } from "@earendil-works/pi-roam/v1/web/coding";
@@ -72,15 +74,17 @@ function useNamedBots(): readonly Named[] {
 	);
 }
 
-/** Closes the views of the copies that are done, in the session area around the caller. */
+/** Closes the view of a copy as it gets done, in the session area around the caller; one opened later stays. */
 function useClosing(copies: readonly Copy[] | undefined): void {
 	const tabs = useSessionTabs();
+	const under = useRef<ReadonlySet<string>>(new Set());
 	useEffect(() => {
 		if (tabs === undefined || copies === undefined) return;
-		const done = copies.filter(({ state }) => state === "done");
-		// The area names a view by its part and its piece; were that changed, a done copy's view would say it is not there.
+		const ended = copies.filter(({ id, state }) => state === "done" && under.current.has(id));
+		under.current = new Set(copies.flatMap(({ id, state }) => (state === "done" ? [] : [id])));
+		// The area names a view by its part and its piece; were that changed, the view would stay and show the result.
 		const panes = tabs.views.filter(({ pane }) =>
-			done.some(({ id }) => pane === `side:${CopyPane.part}/${encodeURIComponent(id)}`),
+			ended.some(({ id }) => pane === `side:${CopyPane.part}/${encodeURIComponent(id)}`),
 		);
 		if (panes.length > 0) tabs.close(panes.map(({ pane }) => pane));
 	}, [tabs, copies]);
@@ -231,34 +235,82 @@ function StateOf({ state }: { readonly state: CopyState }) {
 	);
 }
 
-type CopyData = { id: string; name: string; title: string; task: string };
+/** The states in which nothing goes on without the person. */
+const NEEDS: readonly CopyState[] = ["asks", "failed", "stopped"];
+const WORKS: readonly CopyState[] = ["starting", "working"];
+/** The list's order: what asks for the person first. */
+const RANKS: readonly (readonly CopyState[])[] = [NEEDS, WORKS, ["waiting"], ["done"]];
 
-/** In the chat: what a bot was asked, and how far its copy is. Pressed, it shows the copy beside the chat. */
-export function CopyCard({ entry }: EntryRendererProps<CopyData>) {
+/** Below a chat's message box, once a session was started there: how they stand, and the list of them. */
+export function SessionsButton({ where: { session, conversation } }: ComposerButtonProps) {
 	const { t } = useMessages(messages);
-	const { id, name, title, task } = entry.data;
+	const popup = usePopup();
 	const side = useSessionSide();
 	const copies = useCopies();
-	const state = copies === undefined ? undefined : (copies.find((copy) => copy.id === id)?.state ?? "closed");
-	const over = state === undefined || state === "done" || state === "closed";
+	// One that a person archived is in the Archive.
+	const here = copies?.filter(
+		(copy) => copy.chat === session && copy.conversation === conversation && copy.state !== "closed",
+	);
+	const toView = useRef(false);
+	const list = useRef<HTMLDivElement>(null);
+	if (here === undefined || here.length === 0) return null;
+	const count = (states: readonly CopyState[]) => here.filter(({ state }) => states.includes(state)).length;
+	const [needs, works, waits] = [count(NEEDS), count(WORKS), count(["waiting"])];
+	const words = needs > 0 ? t("needYou", needs) : works > 0 ? t("atWork", works) : waits > 0 ? t("inLine", waits) : "";
+	const rows = RANKS.flatMap((states) => here.filter(({ state }) => states.includes(state)).reverse());
+	const open = (id: string) => {
+		toView.current = true;
+		popup.onOpenChange(false);
+		side?.open(CopyPane, id);
+	};
 	return (
-		<Card
-			className={styles.card}
-			render={
-				<button
-					type="button"
-					aria-label={t("openCopy", name, title, state === undefined ? "" : t(WORDS[state]))}
-					disabled={over || side === undefined}
-					onClick={() => side?.open(CopyPane, id)}
-				/>
-			}
-		>
-			<span className={styles.cardHead}>
-				<Text className={styles.title}>{`@${name}`}</Text>
-				{state !== undefined && <StateOf state={state} />}
-			</span>
-			<Text className={styles.text}>{task}</Text>
-		</Card>
+		<Popover.Root popup={popup}>
+			<Popover.Trigger
+				render={
+					<Button hierarchy="tertiary" data-sessions-button={needs > 0 ? "needs" : works > 0 ? "works" : "rests"}>
+						{t("sessions")}
+						{words !== "" && <span className={needs > 0 ? styles.fresh : styles.quiet}>{`· ${words}`}</span>}
+					</Button>
+				}
+			/>
+			<Popover.Portal>
+				<Popover.Positioner align="start" side="top" sideOffset={8}>
+					<Popover.Popup
+						className={styles.sessions}
+						data-sessions-list=""
+						// No row looks chosen before the person chose one.
+						initialFocus={list}
+						ref={list}
+						// A session's view takes the focus; else the button has it back.
+						finalFocus={() => {
+							const viewed = toView.current;
+							toView.current = false;
+							return !viewed;
+						}}
+					>
+						<Popover.Title className={styles.sessionsTitle}>{t("sessionsHere")}</Popover.Title>
+						<div className={styles.sessionRows}>
+							{rows.map(({ id, name, title, state }) => (
+								<button
+									key={id}
+									type="button"
+									className={styles.sessionRow}
+									aria-label={t("openCopy", name, title, t(WORDS[state]))}
+									disabled={side === undefined}
+									onClick={() => open(id)}
+								>
+									<span className={styles.sessionWords}>
+										<span className={styles.title}>{title}</span>
+										<span className={styles.quiet}>{name}</span>
+									</span>
+									<StateOf state={state} />
+								</button>
+							))}
+						</div>
+					</Popover.Popup>
+				</Popover.Positioner>
+			</Popover.Portal>
+		</Popover.Root>
 	);
 }
 
@@ -298,7 +350,8 @@ export function CopyView({ route }: SidePartProps<string>) {
 	useClosing(copies);
 	if (copies === undefined) return null;
 	const copy = copies.find(({ id }) => id === route.value);
-	if (copy === undefined || copy.state === "done" || copy.state === "closed") return <NotAvailable />;
+	if (copy === undefined || copy.state === "closed") return <NotAvailable />;
+	if (copy.state === "done") return <Done key={copy.id} copy={copy} />;
 	if (copy.session === null)
 		return (
 			<div className={styles.pane}>
@@ -307,6 +360,41 @@ export function CopyView({ route }: SidePartProps<string>) {
 			</div>
 		);
 	return <Beside key={copy.session} copy={copy} session={copy.session} />;
+}
+
+/** A done copy: its session is archived, so what it handed in is shown in its place. */
+function Done({ copy: { id, name, title } }: { readonly copy: Copy }) {
+	const { t } = useMessages(messages);
+	const hold = useHeld(Copies, {}, NO_READ);
+	const held = hold.kind === "ready" ? hold.held : undefined;
+	const { overlap, error } = useAction(held);
+	const [result, setResult] = useState<string>();
+	useEffect(() => {
+		if (held === undefined) return;
+		let current = true;
+		void overlap((ctx) => held.plain.result({ id }, ctx)).then((reply) => {
+			if (current && reply.kind === "done") setResult(reply.value);
+		});
+		return () => {
+			current = false;
+		};
+	}, [held, overlap, id]);
+	return (
+		<div className={styles.pane} data-copy-done={id}>
+			<div className={styles.cardHead}>
+				<Text className={styles.title}>{t("copyOf", name)}</Text>
+				<StateOf state="done" />
+			</div>
+			<Text>{title}</Text>
+			<ErrorLine text={error} />
+			{result !== undefined && (
+				<div className={styles.result}>
+					<Markdown text={result === "" ? t("copyNoResult") : result} />
+				</div>
+			)}
+			<Text className={styles.quiet}>{t("copyDoneWhy")}</Text>
+		</div>
+	);
 }
 
 function Beside({ copy, session }: { readonly copy: Copy; readonly session: SessionId }) {

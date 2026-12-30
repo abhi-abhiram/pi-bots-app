@@ -11,18 +11,24 @@ import {
 import { CodingRailSections, CodingScreenTitle } from "@earendil-works/pi-roam/v1/web/coding";
 import { modalRouteView } from "@earendil-works/pi-roam/v1/web/kit";
 import { mentionType } from "@earendil-works/pi-roam/v1/web/mentions";
-import { composerPart, entryRenderer, SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
+import {
+	type ComposerButtonProps,
+	composerPart,
+	entryRenderer,
+	SessionParts,
+	sidePart,
+} from "@earendil-works/pi-roam/v1/web/transcript";
 import { NewBotRoute, TakenBackEntry, TopicEntry } from "./contract.ts";
 import { BotMention, CopyEntry, CopyNoteEntry, CopyResultEntry } from "./copies-contract.ts";
 import {
 	AskBot,
 	BOT_MENTION,
-	CopyCard,
 	CopyNoteLine,
 	CopyResult,
 	CopyTabName,
 	CopyView,
 	copyRoute,
+	SessionsButton,
 } from "./copies-parts.tsx";
 import { FacesHold, ScreenTitle } from "./face.tsx";
 import { DayEntry, SaveEntry } from "./fresh-contract.ts";
@@ -37,6 +43,16 @@ import { THREADS_SECTION } from "./thread-rail.tsx";
 import { FromChatEntry, ThreadEntry, ThreadResultEntry } from "./threads-contract.ts";
 import { ThreadsButton, ThreadsPanel } from "./threads-panel.tsx";
 
+/** One part: a phone shows two and folds the rest into a menu, an empty one in a chat that is no bot's. */
+function ListButtons(props: ComposerButtonProps) {
+	return (
+		<>
+			<SessionsButton {...props} />
+			<ThreadsButton {...props} />
+		</>
+	);
+}
+
 export default defineFacet((_host, self) => {
 	self.contribute(CodingRailSections, [NEW_BOT_SECTION, THREADS_SECTION]);
 	pageHold(self, FacesHold);
@@ -45,12 +61,12 @@ export default defineFacet((_host, self) => {
 	mentionType(self, BotMention, BOT_MENTION);
 	composerPart(self, { slot: "controls", part: botsPlugin.id("ask-bot"), component: AskBot });
 	composerPart(self, { slot: "controls", part: botsPlugin.id("start-thread"), component: StartThreadButton });
-	composerPart(self, { slot: "footer", part: botsPlugin.id("all-threads"), component: ThreadsButton });
+	composerPart(self, { slot: "footer", part: botsPlugin.id("all-threads"), component: ListButtons });
 	composerPart(self, { slot: "footer", part: botsPlugin.id("memory"), component: MemoryButton });
 	entryRenderer(self, ThreadEntry, ThreadCard);
 	entryRenderer(self, ThreadResultEntry, ResultMark);
 	entryRenderer(self, FromChatEntry, FromChatNote);
-	entryRenderer(self, CopyEntry, CopyCard);
+	entryRenderer(self, CopyEntry, ResultMark);
 	entryRenderer(self, CopyResultEntry, CopyResult);
 	entryRenderer(self, CopyNoteEntry, CopyNoteLine);
 	entryRenderer(self, SaveEntry, SaveMark);

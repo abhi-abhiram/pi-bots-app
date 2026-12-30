@@ -58,8 +58,14 @@ it("asks a bot from another chat, beside which its copy works and closes", async
 	const enter = { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" };
 	const pressEnter = () => browser.call("Input.dispatchKeyEvent", enter);
 	const composers = (count: number) => `document.querySelectorAll("[contenteditable=true]").length === ${count}`;
-	const card = (task: string, state: string) =>
-		`[...document.querySelectorAll("button")].some((e) => (e.ariaLabel ?? "").includes(${JSON.stringify(`“${task}”: ${state}`)}))`;
+	const button = `document.querySelector("[data-sessions-button]")`;
+	const says = (words: string) => `${button}?.innerText.replace(/\\s+/g, " ").trim() === ${JSON.stringify(words)}`;
+	const row = (task: string, state: string) =>
+		`[...document.querySelectorAll("[data-sessions-list] button")].find((e) => (e.ariaLabel ?? "").endsWith(${JSON.stringify(`“${task}”: ${state}`)}))`;
+	const openList = async () => {
+		await browser.evaluate(`${button}.click()`);
+		await until("the list", `document.querySelector("[data-sessions-list]")?.checkVisibility() === true`);
+	};
 	try {
 		const by = await owner(page.server, context);
 		const asServer = page.server.host.root.bind(page.server.host);
@@ -90,6 +96,7 @@ it("asks a bot from another chat, beside which its copy works and closes", async
 		const chat = await session("Webshop", ["The chat's own answer."]);
 		await page.open(`/at/w/${chat}?app=pi.coding.app`);
 		await until("the composer", composers(1));
+		assert.equal(await browser.evaluate(`${button} === null`), true, "no button before a session was started here");
 
 		// Picked from the list, then the task.
 		await type("@Proj");
@@ -108,7 +115,7 @@ it("asks a bot from another chat, beside which its copy works and closes", async
 		await shot("asking");
 		await pressEnter();
 		await until("the copy beside the chat", `${composers(2)} && document.querySelector("[data-copy-pane]") !== null`);
-		await until("its card", card("find three good books on sleep", "Working"));
+		await until("it on the button", says("Sessions · 1 working"));
 		await until("an empty composer", `document.querySelector("[contenteditable=true]").innerText.trim() === ""`);
 		await until(
 			"the task in the copy",
@@ -118,7 +125,7 @@ it("asks a bot from another chat, beside which its copy works and closes", async
 		await writeFile(go, "");
 		await until("the result in the chat", `document.querySelectorAll("[data-copy-result] li").length === 3`);
 		await until("the copy's view closed", `${composers(1)} && document.querySelector("[data-copy-pane]") === null`);
-		await until("its card", card("find three good books on sleep", "Done"));
+		await until("nothing to say on the button", says("Sessions"));
 		assert.equal(
 			await browser.evaluate(`document.body.innerText.includes("The chat's own answer.")`),
 			false,
@@ -126,13 +133,30 @@ it("asks a bot from another chat, beside which its copy works and closes", async
 		);
 		await shot("done");
 
+		// Done, it opens from the list with what it handed in, and stays until it is closed.
+		await openList();
+		await browser.evaluate(`${row("find three good books on sleep", "Done")}.click()`);
+		await until("its result", `document.querySelectorAll("[data-copy-done] li").length === 3`);
+		await until("the list closed", `document.querySelector("[data-sessions-list]") === null`);
+		await shot("done-opened");
+		await page.open(`/at/w/${chat}?app=pi.coding.app`);
+		await until("the chat again", `${composers(1)} && ${says("Sessions")}`);
+
 		// Typed out and sent with the button; it asks, so it stays, and is answered there.
 		await type("@Melina find books for the train");
 		await shows("Starts a copy of Melina");
 		await browser.evaluate(`document.querySelector("[data-composer-send]").click()`);
 		await until("the copy beside the chat", composers(2));
-		await until("its question", card("find books for the train", "Needs you"));
+		await until("it on the button", says("Sessions · 1 needs you"));
 		await shows("Fiction too?");
+		await openList();
+		await until(
+			"both",
+			`${row("find books for the train", "Needs you")} && ${row("find three good books on sleep", "Done")}`,
+		);
+		await shot("list-open");
+		await browser.evaluate(`${row("find books for the train", "Needs you")}.click()`);
+		await until("still one of it", composers(2));
 		await shot("asks");
 		await type("Yes", -1);
 		await pressEnter();
@@ -161,14 +185,20 @@ it("asks a bot from another chat, beside which its copy works and closes", async
 		await writeFile(go, "");
 		await until("the chat again", `document.querySelector("[data-copy-pane]") === null`);
 		await until("both results", `document.querySelectorAll("[data-copy-result]").length === 3`);
+		assert.equal(await browser.evaluate(`document.querySelector("[data-composer-more]") === null`), true);
+		await openList();
 		await shot("phone-done");
 
-		// How many work at once is beside the bot's memory.
+		// Another chat has none of them.
 		await browser.size({ width: 1280, height: 800, phone: false });
 		await page.open(`/at/w/${manager}?app=pi.coding.app`);
-		const button = `[...document.querySelectorAll("button")].find((e) => e.innerText.trim() === "Memory")`;
-		await until("Memory", `${button} !== undefined`);
-		await browser.evaluate(`${button}.click()`);
+		await until("the other chat", composers(1));
+		assert.equal(await browser.evaluate(`${button} === null`), true);
+
+		// How many work at once is beside the bot's memory.
+		const memory = `[...document.querySelectorAll("button")].find((e) => e.innerText.trim() === "Memory")`;
+		await until("Memory", `${memory} !== undefined`);
+		await browser.evaluate(`${memory}.click()`);
 		await until("the setting", `document.querySelector("[aria-label='Copies at once']")?.value === "2"`);
 		const set = async (text: string) => {
 			await browser.evaluate(

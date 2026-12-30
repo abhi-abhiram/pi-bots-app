@@ -68,7 +68,7 @@ export const CopyStarter = botsPlugin.local("copy-starter", {
 	version: 1,
 	params: {},
 	members: {
-		/** `id` is one start: asked again, nothing more happens. The card and the result go to `conversation` of `chat`. */
+		/** `id` is one start: asked again, nothing more happens. The result goes to `conversation` of `chat`. */
 		start: method(
 			obj({
 				id: str(),
@@ -120,7 +120,7 @@ export function serveCopies(host: FacetHost<PiRoamPrincipal>): void {
 					const task = typed.trim();
 					if (task === "") throw invalid("args", "bots: an empty task");
 					const title = oneLine(task, 60);
-					// The card first: cut off in between, the next try writes no second one.
+					// This first: cut off in between, the next try writes no second one.
 					await (await root.get(CopySide, { session: chat })).write(
 						{
 							request: `copy:${id}`,
@@ -143,7 +143,15 @@ export function serveCopies(host: FacetHost<PiRoamPrincipal>): void {
 			const runtime = self.registry(ServerRuntime);
 			return {
 				copies: self.derive([store.copies], ([rows]) =>
-					rows.map(({ id, name, title, state, session }) => ({ id, name, title, state, session })),
+					rows.map(({ id, name, title, state, session, chat, conversation }) => ({
+						id,
+						name,
+						title,
+						state,
+						session,
+						chat,
+						conversation,
+					})),
 				),
 				atOnce: store.atOnce,
 				start: async (asked, ctx) => {
@@ -157,6 +165,7 @@ export function serveCopies(host: FacetHost<PiRoamPrincipal>): void {
 					if (access?.ticks.includes("send") !== true) throw forbidden("bots: not yours to do in this chat");
 					return starter.start({ ...asked, person: principal.person, personName: principal.name }, ctx);
 				},
+				result: async ({ id }) => store.copies.value.find((row) => row.id === id)?.result ?? "",
 				setAtOnce: ({ atOnce }, ctx) => store.setAtOnce({ atOnce }, ctx),
 			};
 		},

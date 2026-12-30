@@ -46,7 +46,7 @@ const CopyRow = obj({
 });
 export type CopyRow = Static<typeof CopyRow>;
 
-/** Copies kept once they ended: the newest. Their cards need nothing more. */
+/** Copies kept once they ended, with their results: the newest. */
 const ENDED_MAX = 100;
 
 /** One that failed without a session was never started. */
@@ -121,10 +121,7 @@ export function serveCopyStore(host: FacetHost<PiRoamPrincipal>): void {
 					if (seen !== undefined) row.seen = seen;
 					if (delivered === undefined) return;
 					row.delivered = delivered;
-					if (row.handed === delivered) {
-						row.result = "";
-						row.remember = "";
-					}
+					if (row.handed === delivered) row.remember = "";
 				}, ctx);
 				return null;
 			},
